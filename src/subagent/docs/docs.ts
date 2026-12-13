@@ -1,9 +1,11 @@
+import {readFile} from 'node:fs/promises'
+import {createReadToolDefinition, defineTool} from '@earendil-works/pi-coding-agent'
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent'
 import {Type} from 'typebox'
 
-import {layoutPrompt, verifyAnswer} from '../answer'
+import {inventedNote, layoutPrompt, verifyAnswer} from '../answer'
 import {fits} from '../budget'
-import {registerSubagentTool, SubagentErrors} from '../subagent'
+import {registerSubagentTool, SubagentErrors, SubagentTools} from '../subagent'
 import {corpusOf} from './files'
 import type {CorpusFile} from './files'
 import {header} from './header'
@@ -34,6 +36,21 @@ const render = (files: CorpusFile[]): string =>
 // Tools mode reads the same files inline mode is handed, so a quote from anywhere else fails.
 const renderPaths = (files: CorpusFile[]): string =>
     files.map(file => `<file>${file.path}</file>`).join('\n')
+
+// A .d.ts twin of a listed .d.cts holds the same text, and the entry is often one, so it reads too.
+const listedRead = (cwd: string, files: CorpusFile[]) => {
+    const texts = new Set(files.map(file => file.text))
+    const read = createReadToolDefinition(cwd, {
+        operations: {
+            readFile: path => readFile(path),
+            access: async path => {
+                if (!texts.has(await readFile(path, 'utf8')))
+                    throw new Error(`not one of the listed files: ${path}`)
+            }
+        }
+    })
+    return defineTool(read)
+}
 
 // For node:fs the declaration to report is @types/node's, looked up again only then.
 const projectFor = (located: Located, asked: Project, cwd: string): Project =>
@@ -69,7 +86,10 @@ export default function (pi: ExtensionAPI) {
                 description:
                     'Package name or subpath, as you would import it: "zod", "@scope/name", "hono/client". No version here.'
             }),
-            query: Type.String({description: 'What to find out about the package.'}),
+            query: Type.String({
+                description:
+                    "The user's question, in the user's words. Do not add function names, guesses or extra asks."
+            }),
             version: Type.Optional(
                 Type.String({
                     description:
@@ -110,14 +130,26 @@ export default function (pi: ExtensionAPI) {
             const facts = await factsFor(located, project, cwd, signal)
             const lead = header(located, project, facts, corpus) + '\n'
             const verify = (text: string) => lead + verifyAnswer(text, corpus.files)
+            const sendBack = (text: string) => inventedNote(text, corpus.files, 'files')
 
             if (whole)
                 return {
                     task: inline,
                     options: {...configured, prompt: filesPrompt, tools: []},
-                    verify
+                    verify,
+                    sendBack
                 }
-            return {task: listed, options: {...configured, prompt: toolsPrompt}, verify}
+            return {
+                task: listed,
+                options: {
+                    ...configured,
+                    prompt: toolsPrompt,
+                    tools: configured.tools.filter(tool => tool !== SubagentTools.Read),
+                    customTools: [listedRead(cwd, corpus.files)]
+                },
+                verify,
+                sendBack
+            }
         }
     })
 }

@@ -77,7 +77,7 @@ describe('digest', () => {
     test('rejects unsupported content types and closes the body', async () => {
         const unsupported = response('png bytes', 'image/png')
         await expect(digest(unsupported)).rejects.toThrow(
-            'Fetch failed: unsupported content type image/png'
+            'Fetch failed: unsupported content type image/png. Tell the user; no query and no retry can read it'
         )
         expect(unsupported.bodyUsed).toBe(true)
     })

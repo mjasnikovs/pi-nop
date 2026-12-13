@@ -95,6 +95,9 @@ const projectOf = (name: string, cwd: string): Project => {
     return {path: join(dir, 'package.json'), range}
 }
 
+const isLocalFolder = (name: string, cwd: string): boolean =>
+    existsSync(join(cwd, name)) && projectOf(name, cwd).range === undefined
+
 const findPackageDir = (name: string, cwd: string): string | undefined => {
     const dir = findUp(cwd, here => hasManifest(join(here, 'node_modules', name)))
     return dir === undefined ? undefined : realpath(join(dir, 'node_modules', name))
@@ -233,6 +236,11 @@ const locate = async (
     }
 
     const local = locateIn(module, cwd)
+
+    // `src/config` is also npm's `src`. Beside an undeclared `src/` folder it means the folder.
+    if (local === undefined && module !== name && isLocalFolder(name, cwd))
+        throw new Error(LocateErrors.BadName + module)
+
     const want = local?.onDisk === true ? await resolveVersion(name, wanted, cwd, signal) : wanted
 
     if (local !== undefined && matchesVersion(local, want.version))

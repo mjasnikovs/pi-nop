@@ -172,5 +172,27 @@ const verifyAnswer = (text: string, sources: Source[]): string => {
     return text
 }
 
-export {AnswerErrors, layoutPrompt, missingFrom, normalize, parseAnswer, substantive, verifyAnswer}
+// A copy slip is fixed by the subagent that holds the source; its reply is verified again.
+const inventedNote = (text: string, sources: Source[], where: string): string | undefined => {
+    const answer = parseAnswer(text)
+    const invented = answer === undefined ? [] : missingFrom(substantive(answer.evidence), sources)
+
+    if (invented.length === 0) return undefined
+    return [
+        `[SYSTEM NOTE: These EVIDENCE lines are not in the ${where}, so your answer was not accepted:`,
+        ...invented,
+        `Copy each line exactly from the ${where}, character for character, or remove it. Then reply again in the same layout.]`
+    ].join('\n')
+}
+
+export {
+    AnswerErrors,
+    inventedNote,
+    layoutPrompt,
+    missingFrom,
+    normalize,
+    parseAnswer,
+    substantive,
+    verifyAnswer
+}
 export type {Answer, Coverage, Source, TextSource}

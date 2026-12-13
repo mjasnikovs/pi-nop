@@ -36,7 +36,7 @@ const brave: Engine = async (query, signal) => {
     const key = process.env[braveKey]
 
     if (key === undefined || key === '')
-        throw new Error(`${SearchErrors.Failed}${braveKey} is not set`)
+        throw new Error(`${SearchErrors.Failed}${braveKey} is not set${SearchErrors.Final}`)
 
     const params = new URLSearchParams({q: query, count: String(resultCount)})
     const reply = await request(

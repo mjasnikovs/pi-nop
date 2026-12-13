@@ -426,12 +426,13 @@ const runSubagent = async (
     task: string,
     signal: AbortSignal | undefined,
     onUpdate: SubagentUpdate,
-    options: SubagentOptions
+    options: SubagentOptions,
+    sendBack?: SendBack
 ): Promise<SubagentResult> => {
     const handle = subagentSession(options)
 
     try {
-        return await handle.prompt(task, signal, onUpdate)
+        return await handle.prompt(task, signal, onUpdate, sendBack)
     } finally {
         handle.dispose()
     }
@@ -450,6 +451,7 @@ type SubagentPrepare<T extends TObject> = (
     failure?: (text: string) => string
     /** Checks the answer and returns what the caller gets; throws to reject it. */
     verify?: (text: string) => string
+    sendBack?: SendBack
 }>
 
 type SubagentToolSpec<T extends TObject> = {
@@ -468,12 +470,18 @@ const registerSubagentTool = <T extends TObject>(pi: ExtensionAPI, spec: Subagen
         description: spec.description,
         parameters: spec.parameters,
         async execute(_toolCallId, params, signal, onUpdate, ctx) {
-            const {task, options, failure, verify} = await spec.prepare(
+            const {task, options, failure, verify, sendBack} = await spec.prepare(
                 params,
                 signal,
                 configuredOptions(ctx, spec.name)
             )
-            const {text, details} = await runSubagent(task, signal, toolProgress(onUpdate), options)
+            const {text, details} = await runSubagent(
+                task,
+                signal,
+                toolProgress(onUpdate),
+                options,
+                sendBack
+            )
 
             if (failure !== undefined) throw new Error(failure(text))
             return {

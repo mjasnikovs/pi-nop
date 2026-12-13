@@ -2,7 +2,7 @@ import type {ExtensionAPI} from '@earendil-works/pi-coding-agent'
 import type {Api, Model} from '@earendil-works/pi-ai'
 import {Type} from 'typebox'
 
-import {layoutPrompt, parseAnswer, verifyAnswer} from '../answer'
+import {inventedNote, layoutPrompt, parseAnswer, verifyAnswer} from '../answer'
 import {fits} from '../budget'
 import {describe} from '../describe'
 import {registerSubagentTool, SubagentErrors, unlessAborted} from '../subagent'
@@ -34,7 +34,7 @@ const parseTarget = (url: string): Target => {
 const fetchPage = async (target: Target, signal: AbortSignal | undefined): Promise<Response> =>
     fetch(target.url, {signal, headers: target.headers}).catch((error: unknown) => {
         unlessAborted(signal, error)
-        throw new Error(FetchErrors.Failed + describe(error), {cause: error})
+        throw new Error(FetchErrors.Failed + describe(error) + FetchErrors.Final, {cause: error})
     })
 
 const status = (response: Response, requested: string): string => {
@@ -166,8 +166,10 @@ export default function (pi: ExtensionAPI) {
             assertFits(task, options.model, failure)
             const sources = [{text: page.text, wholeLines: false}, ...(page.sources ?? [])]
             const verify = (text: string) => verifyAnswer(text, sources)
+            const sendBack = (text: string) => inventedNote(text, sources, 'page')
 
-            if (failure === undefined) return {task, options, verify}
+            // An error page is raised as is, so nothing is sent back for it.
+            if (failure === undefined) return {task, options, verify, sendBack}
             return {task, options, verify, failure: text => describeFailure(failure, text)}
         }
     })

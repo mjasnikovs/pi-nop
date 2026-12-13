@@ -71,7 +71,7 @@ describe('ddg', () => {
     test('names a bot challenge instead of returning nothing', async () => {
         fetchMock.mockImplementation(() => Promise.resolve(html('<p>anomaly</p>', 202)))
         await expect(ddg('q', undefined)).rejects.toThrow(
-            'Search failed: ddg answered a bot challenge instead of results'
+            'Search failed: ddg answered a bot challenge instead of results. Tell the user; no other query and no retry will work.'
         )
     })
 
@@ -79,6 +79,8 @@ describe('ddg', () => {
         fetchMock.mockImplementation(() =>
             Promise.resolve(new Response('', {status: 403, statusText: 'Forbidden'}))
         )
-        await expect(ddg('q', undefined)).rejects.toThrow('Search failed: ddg 403 Forbidden')
+        await expect(ddg('q', undefined)).rejects.toThrow(
+            'Search failed: ddg 403 Forbidden. Tell the user; no other query and no retry will work.'
+        )
     })
 })

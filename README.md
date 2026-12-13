@@ -72,7 +72,7 @@ and 1 file written outside the plan. Run `/plan` again to see which steps are do
 | `concurrency` | 1 to 4 | unlimited | Subagents running at once. |
 | `staleMinutes` | `off`, 5, 10, 20, 30 | 10 | Kill a run when the model sends nothing this long. |
 | `toolCallMinutes` | `off`, 5, 10, 15, 30 | 15 | Kill a run when one tool call takes this long. |
-| `restarts` | 0 to 3 | 2 | How many times a killed run goes again. Also how often `/plan` sends a bad answer back. |
+| `restarts` | 0 to 3 | 2 | How many times a killed run goes again. Also how often `/plan`, `subagent-fetch` and `subagent-docs` send a bad answer back. |
 
 ```json
 {

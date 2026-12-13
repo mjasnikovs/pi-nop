@@ -3,7 +3,8 @@ import {parseTarget, status} from '../subagent/fetch/fetch'
 
 enum SearchErrors {
     Failed = 'Search failed: ',
-    Aborted = 'Search aborted'
+    Aborted = 'Search aborted',
+    Final = '. Tell the user; no other query and no retry will work.'
 }
 
 type SearchResult = {
@@ -40,7 +41,11 @@ const request = async (
 
     const response = await fetch(url, {...init, signal}).catch(failed)
 
-    if (!response.ok) throw new Error(`${SearchErrors.Failed}${engine} ${status(response, url)}`)
+    if (!response.ok) {
+        const final = response.status === 401 || response.status === 403 ? SearchErrors.Final : ''
+        throw new Error(`${SearchErrors.Failed}${engine} ${status(response, url)}${final}`)
+    }
+
     return {status: response.status, text: await response.text().catch(failed)}
 }
 

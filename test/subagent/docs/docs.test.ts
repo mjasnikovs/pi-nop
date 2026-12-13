@@ -19,19 +19,25 @@ type DocsTool = ToolDefinition<
 const details = {task: 'task', lastAssistantText: '', elapsedMs: 1}
 let answer = 'COVERED: no\nANSWER: none\nEVIDENCE:'
 const runSubagent = mock(
-    (_task: string, _signal: unknown, _onUpdate: unknown, _options: SubagentOptions) =>
-        Promise.resolve({text: answer, details})
+    (
+        _task: string,
+        _signal: unknown,
+        _onUpdate: unknown,
+        _options: SubagentOptions,
+        _sendBack?: (text: string) => string | undefined
+    ) => Promise.resolve({text: answer, details})
 )
 let options: Partial<SubagentOptions> = {}
 const configuredOptions = mock((ctx: ExtensionContext, _tool: string) => ({
     ...options,
     cwd: ctx.cwd
 }))
-const {SubagentErrors} = await import('../../../src/subagent/subagent')
+const {SubagentErrors, SubagentTools} = await import('../../../src/subagent/subagent')
 await mock.module('../../../src/subagent/subagent', () => ({
     runSubagent,
     configuredOptions,
-    SubagentErrors
+    SubagentErrors,
+    SubagentTools
 }))
 
 const registry = serveRegistry({'/lib': packument('lib', '2.0.0', {'1.0.0': {}, '2.0.0': {}})})
@@ -63,8 +69,8 @@ const ask = async (cwd: string, module = 'lib') => {
     const result = await tool().execute('id', {module, query: 'how to pad'}, undefined, undefined, {
         cwd
     } as unknown as ExtensionToolContext)
-    const [task, , , used] = runSubagent.mock.calls[0]
-    return {text: (result.content[0] as {text: string}).text, task, used}
+    const [task, , , used, sendBack] = runSubagent.mock.calls[0]
+    return {text: (result.content[0] as {text: string}).text, task, used, sendBack: sendBack!}
 }
 beforeEach(() => {
     answer = 'COVERED: no\nANSWER: none\nEVIDENCE:'
@@ -90,15 +96,46 @@ describe('docs tool', () => {
         expect(text).toEndWith(answer)
     })
 
+    test('sends an answer back with the evidence lines the files do not hold', async () => {
+        const {sendBack} = await ask(project('workspace:*'))
+        const reply = (line: string) => `COVERED: yes\nANSWER: pad\nEVIDENCE:\n${line}`
+        expect(
+            sendBack(reply('export declare const pad: (text: string) => string'))
+        ).toBeUndefined()
+        expect(sendBack(reply('export declare const pad: (text) => string'))).toStartWith(
+            '[SYSTEM NOTE: These EVIDENCE lines are not in the files, so your answer was not '
+                + 'accepted:\nexport declare const pad: (text) => string\n'
+        )
+    })
+
     test('lists the file paths for the subagent to read when the contents do not fit', async () => {
         const readme = 'pad\n'.repeat(2000)
         options.model = window(500)
-        const cwd = project('workspace:*', {'node_modules/lib/README.md': readme})
-        const {task, used} = await ask(cwd)
+        options.tools = [SubagentTools.Read, SubagentTools.Grep]
+        const cwd = project('workspace:*', {
+            'node_modules/lib/README.md': readme,
+            'node_modules/lib/index.d.cts': 'export declare const pad: (text: string) => string'
+        })
+        const {task, used, sendBack} = await ask(cwd)
         expect(task).toContain(`<file>${join(cwd, 'node_modules', 'lib', 'README.md')}</file>`)
+        expect(sendBack).toBeFunction()
         expect(task).not.toContain(readme)
-        expect(used).toMatchObject({tools: ['read']})
+        expect(task).not.toContain(`<file>${join(cwd, 'node_modules', 'lib', 'index.d.ts')}</file>`)
+        expect(used).toMatchObject({tools: [SubagentTools.Grep]})
         expect(used.prompt).toContain('Read and grep the files listed')
+        const read = used.customTools![0]!
+        expect(read.name).toBe('read')
+        const readPath = (path: string) =>
+            read.execute('id', {path}, undefined, undefined, {
+                cwd
+            } as unknown as ExtensionToolContext)
+        const listedFile = join(cwd, 'node_modules', 'lib', 'README.md')
+        expect(JSON.stringify(await readPath(listedFile))).toContain('pad')
+        const entry = join(cwd, 'node_modules', 'lib', 'index.d.ts')
+        expect(JSON.stringify(await readPath(entry))).toContain('export declare const pad')
+        await expect(readPath(join(cwd, 'package.json'))).rejects.toThrow(
+            'not one of the listed files'
+        )
     })
 
     test('a package too big even as a file list, or no model, is an error before any run', async () => {

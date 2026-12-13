@@ -339,7 +339,7 @@ const readBody = async (response: Response): Promise<Uint8Array> => {
 }
 
 const unsupported = (contentType: string): Error =>
-    new Error(FetchErrors.Failed + `unsupported content type ${contentType}`)
+    new Error(FetchErrors.Failed + `unsupported content type ${contentType}` + FetchErrors.Final)
 
 const pdfDigest = async (
     bytes: Uint8Array,

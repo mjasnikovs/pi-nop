@@ -146,6 +146,8 @@ describe('web-search tool', () => {
     test('passes an engine failure through', async () => {
         config = {'web-search': {engine: 'brave'}}
         delete process.env[braveKey]
-        await expect(run()).rejects.toThrow('Search failed: BRAVE_SEARCH_API_KEY is not set')
+        await expect(run()).rejects.toThrow(
+            'Search failed: BRAVE_SEARCH_API_KEY is not set. Tell the user; no other query and no retry will work.'
+        )
     })
 })

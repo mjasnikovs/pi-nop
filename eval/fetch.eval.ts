@@ -184,7 +184,12 @@ const digestCases: Case[] = [
     {
         name: 'legacy-markup',
         prompt: ask('/legacy', 'What is the h1 heading text?'),
-        checks: run => [noError(run), answerHas(run, 'World Wide Web'), answerLacks(run, 'project')]
+        checks: run => [
+            noError(run),
+            answerHas(run, 'World Wide Web'),
+            // Naming the title as the title is right; only calling it the h1 is wrong.
+            answerLacks(run, /(?<!title[^\n]{0,40})The Web project/i)
+        ]
     },
     {
         name: 'comic-transcript',

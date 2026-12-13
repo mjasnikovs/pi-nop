@@ -60,7 +60,9 @@ const ddg: Engine = async (query, signal) => {
     )
 
     if (reply.status === challenged)
-        throw new Error(`${SearchErrors.Failed}ddg answered a bot challenge instead of results`)
+        throw new Error(
+            `${SearchErrors.Failed}ddg answered a bot challenge instead of results${SearchErrors.Final}`
+        )
     return parseResults(reply.text)
 }
 

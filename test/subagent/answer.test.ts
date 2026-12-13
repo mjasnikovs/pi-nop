@@ -2,6 +2,7 @@ import {describe, expect, test} from 'bun:test'
 
 import {
     AnswerErrors,
+    inventedNote,
     layoutPrompt,
     missingFrom,
     parseAnswer,
@@ -305,5 +306,21 @@ describe('verifyAnswer', () => {
         expect(onPage('COVERED: no\nANSWER:\nnothing\nEVIDENCE:\n')).toBe(
             'COVERED: no\nANSWER:\nnothing\nEVIDENCE:\n'
         )
+    })
+})
+
+describe('inventedNote', () => {
+    test('lists only the lines the source lacks, and fences claim nothing', () => {
+        const reply = (evidence: string) => `COVERED: yes\nANSWER: a\nEVIDENCE:\n${evidence}`
+        expect(
+            inventedNote(reply('```\nThe default port is 4817.\n}\n```'), [prose(page)], 'page')
+        ).toBe(undefined)
+        expect(inventedNote(reply('```\nThe port is 1.\n}\n```'), [prose(page)], 'page')).toBe(
+            '[SYSTEM NOTE: These EVIDENCE lines are not in the page, so your answer was not accepted:\n'
+                + 'The port is 1.\n'
+                + 'Copy each line exactly from the page, character for character, or remove it. '
+                + 'Then reply again in the same layout.]'
+        )
+        expect(inventedNote('no layout', [prose(page)], 'page')).toBeUndefined()
     })
 })
