@@ -963,6 +963,13 @@ describe('send back', () => {
         expect(judged.mock.calls).toEqual([[result.text]])
     })
 
+    test('runSubagent sends a rejected answer back through the check it is given', async () => {
+        answers(says('a list'), says('GOAL: x'))
+        const result = await runSubagent('task', undefined, noProgress, sessionOptions, wantsGoal)
+        expect(result.text).toBe('GOAL: x')
+        expect(session.prompt.mock.calls.map(call => call[0])).toEqual(['task', note])
+    })
+
     test('an empty answer is sent back too', async () => {
         answers(thinksOnly(), says('GOAL: x'))
 

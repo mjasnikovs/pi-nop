@@ -102,7 +102,9 @@ describe('exa', () => {
         fetchMock.mockImplementation(() =>
             Promise.resolve(sse(rpc({error: {code: -32000, message: 'rate limited'}})))
         )
-        await expect(exa('q', undefined)).rejects.toThrow('Search failed: exa: rate limited')
+        await expect(exa('q', undefined)).rejects.toThrow(
+            'Search failed: exa: rate limited. Tell the user; no other query and no retry will work.'
+        )
     })
 
     test('raises an error result with its text', async () => {
@@ -111,7 +113,7 @@ describe('exa', () => {
                 sse(rpc({result: {isError: true, content: [{type: 'text', text: 'bad query'}]}}))
             )
         )
-        await expect(exa('q', undefined)).rejects.toThrow('Search failed: exa: bad query')
+        await expect(exa('q', undefined)).rejects.toThrow(/^Search failed: exa: bad query$/)
     })
 
     test('raises a result without text', async () => {

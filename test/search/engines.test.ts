@@ -82,7 +82,7 @@ describe('request', () => {
         )
 
         await expect(request('x', 'https://engine.test/', {}, undefined)).rejects.toThrow(
-            'Search failed: x 429 Too Many, Retry-After: 9'
+            /^Search failed: x 429 Too Many, Retry-After: 9$/
         )
     })
 

@@ -104,7 +104,7 @@ const routes: Record<string, (request: Request) => Promise<Response> | Response>
     ...searchRoutes,
     '/tool': () =>
         html(
-            `<h1>Zorblax CLI</h1><p>Install it with <code>${install}</code>. The default port is ${port}.</p>`
+            `<h1>Zorblax CLI</h1><p>Install it with <code>${install}</code>. The default port is ${port}. Run it on another port with <code>--port</code>.</p>`
         ),
     '/slash/': () => html(`<p>The default port is ${port}.</p>`),
     '/two-a': () => html('<p>The alpha code is quill-1201.</p>'),

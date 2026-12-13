@@ -24,7 +24,8 @@ const rpcText = (body: string): string => {
     const rpc = Value.Parse(rpcSchema, JSON.parse(frame === undefined ? body : frame.slice(5)))
     const text = rpc.result?.content.find(part => part.type === 'text')?.text
 
-    if (rpc.error !== undefined) throw new Error(`${SearchErrors.Failed}exa: ${rpc.error.message}`)
+    if (rpc.error !== undefined)
+        throw new Error(`${SearchErrors.Failed}exa: ${rpc.error.message}${SearchErrors.Final}`)
     if (rpc.result?.isError === true || text === undefined)
         throw new Error(`${SearchErrors.Failed}exa: ${text ?? 'no result'}`)
     return text

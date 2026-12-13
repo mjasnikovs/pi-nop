@@ -15,10 +15,18 @@ type FetchTool = ToolDefinition<TObject<{url: TString; query: TString}>>
 const answer = 'COVERED: no\nANSWER: answer\nEVIDENCE:'
 const details = {task: 'task', lastAssistantText: answer, elapsedMs: 1}
 const update = {content: [{type: 'text', text: 'partial'}], details}
-const runSubagent = mock((_task: string, _signal: unknown, onUpdate: SubagentUpdate) => {
-    onUpdate?.({type: 'turn', text: 'partial', details: details as never})
-    return Promise.resolve({text: answer, details})
-})
+const runSubagent = mock(
+    (
+        _task: string,
+        _signal: unknown,
+        onUpdate: SubagentUpdate,
+        _options?: unknown,
+        _sendBack?: (text: string) => string | undefined
+    ) => {
+        onUpdate?.({type: 'turn', text: 'partial', details: details as never})
+        return Promise.resolve({text: answer, details})
+    }
+)
 const model = {contextWindow: 1000} as Model<Api>
 const options = {
     cwd: '/cwd',
@@ -88,7 +96,8 @@ describe('fetch tool', () => {
             buildTask('what', 'https://example.com/final', 'page'),
             signal,
             expect.any(Function),
-            {...options, prompt: pagePrompt, tools: []}
+            {...options, prompt: pagePrompt, tools: []},
+            expect.any(Function)
         )
         expect(result).toEqual({
             content: [{type: 'text', text: answer}],
@@ -284,6 +293,20 @@ describe('fetch tool', () => {
         expect(runSubagent.mock.calls[0][0]).toBe(
             '<query>what</query>\n<url>https://example.com/</url>\n<status>404 Not Found</status>\n<page>\nmoved to /v2\n</page>'
         )
+        expect(runSubagent.mock.calls[0][4]).toBeUndefined()
+    })
+
+    test('sends an answer back with the evidence lines the page does not hold', async () => {
+        await tool().execute('id', params, undefined, onUpdate, ctx)
+        const sendBack = runSubagent.mock.calls[0][4]!
+        const reply = (line: string) => `COVERED: yes\nANSWER: a\nEVIDENCE:\n${line}`
+        expect(sendBack(reply('page'))).toBeUndefined()
+        expect(sendBack(reply('not on it'))).toBe(
+            '[SYSTEM NOTE: These EVIDENCE lines are not in the page, so your answer was not accepted:\n'
+                + 'not on it\n'
+                + 'Copy each line exactly from the page, character for character, or remove it. '
+                + 'Then reply again in the same layout.]'
+        )
     })
 
     test('drops an error page answer that is not in the layout', async () => {
@@ -459,7 +482,7 @@ describe('fetch tool', () => {
         fetchMock.mockImplementation(() => Promise.reject(new TypeError('fetch failed', {cause})))
 
         await expect(tool().execute('id', params, undefined, onUpdate, ctx)).rejects.toThrow(
-            'Fetch failed: fetch failed: Hostname/IP does not match certificate'
+            'Fetch failed: fetch failed: Hostname/IP does not match certificate. Tell the user; no query and no retry can read it'
         )
         expect(runSubagent).not.toHaveBeenCalled()
     })

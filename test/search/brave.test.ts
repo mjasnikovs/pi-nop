@@ -57,7 +57,7 @@ describe('brave', () => {
             else process.env[braveKey] = key
 
             await expect(brave('q', undefined)).rejects.toThrow(
-                'Search failed: BRAVE_SEARCH_API_KEY is not set'
+                'Search failed: BRAVE_SEARCH_API_KEY is not set. Tell the user; no other query and no retry will work.'
             )
         }
 
@@ -78,6 +78,8 @@ describe('brave', () => {
         fetchMock.mockImplementation(() =>
             Promise.resolve(new Response('', {status: 401, statusText: 'Unauthorized'}))
         )
-        await expect(brave('q', undefined)).rejects.toThrow('Search failed: brave 401 Unauthorized')
+        await expect(brave('q', undefined)).rejects.toThrow(
+            'Search failed: brave 401 Unauthorized. Tell the user; no other query and no retry will work.'
+        )
     })
 })

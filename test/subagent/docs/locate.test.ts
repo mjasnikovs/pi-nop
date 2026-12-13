@@ -351,6 +351,32 @@ describe('locate', () => {
         expect(fresh.installed).toBeUndefined()
     })
 
+    test('a subpath naming an undeclared local folder is refused, not read from npm', async () => {
+        writeTree(join(docsCache, 'src@1.1.2', 'node_modules', 'src'), {
+            'package.json': {name: 'src', version: '1.1.2', types: 'index.d.ts'},
+            'index.d.ts': 'export {}',
+            'config.d.ts': 'export {}'
+        })
+        const local = tree({'src/config/index.ts': 'export {}'})
+        await expect(locate('src/config', local, {version: '1.1.2'})).rejects.toThrow(
+            LocateErrors.BadName + 'src/config'
+        )
+        const declared = tree({
+            'package.json': {name: 'app', dependencies: {src: '1.1.2'}},
+            'src/config/index.ts': 'export {}'
+        })
+        expect((await locate('src/config', declared, {version: '1.1.2'})).source).toBe('downloaded')
+        expect((await locate('src/config', tree({}), {version: '1.1.2'})).source).toBe('downloaded')
+        expect((await locate('src', local, {version: '1.1.2'})).source).toBe('downloaded')
+        const installed = tree({
+            'node_modules/src/package.json': {name: 'src', version: '1.1.2', types: 'index.d.ts'},
+            'node_modules/src/index.d.ts': 'export {}',
+            'node_modules/src/config.d.ts': 'export {}',
+            'src/config/index.ts': 'export {}'
+        })
+        expect((await locate('src/config', installed, {version: '1.1.2'})).source).toBe('installed')
+    })
+
     test('a cached tree without the package is reported, not read', async () => {
         mkdirSync(join(docsCache, 'empty@1.0.0'), {recursive: true})
         await expect(locate('empty', tree({}), {version: '1.0.0'})).rejects.toThrow(

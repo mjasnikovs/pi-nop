@@ -65,9 +65,12 @@ const handMade: Files = {
         'export declare const linkWord: "gazebo"\n'
 }
 
+// bad-name-relative asks for this folder, and npm has a package named `src` too.
+const local = {'src/config/index.ts': 'export const port = 4817\n'}
+
 // The folder is named after its contents, so a change here rebuilds it and nothing else does.
 const stamp = createHash('sha1')
-    .update(JSON.stringify({dependencies, handMade}))
+    .update(JSON.stringify({dependencies, handMade, local}))
     .digest('hex')
     .slice(0, 8)
 const fixture = join(tmpdir(), `pi-nop-docs-fixture-${stamp}`)
@@ -80,7 +83,8 @@ const buildFixture = (): string => {
 
     writeTree(fixture, {
         'package.json': {name: 'docs-fixture', private: true, dependencies},
-        'packages/app/package.json': {name: 'app', private: true, dependencies: {linkedom: '*'}}
+        'packages/app/package.json': {name: 'app', private: true, dependencies: {linkedom: '*'}},
+        ...local
     })
     execFileSync('npm', ['install', '--ignore-scripts', '--silent'], {
         cwd: fixture,
