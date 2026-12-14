@@ -9,6 +9,7 @@ import type {
 const extension = new URL('../src/index.ts', import.meta.url).pathname
 
 type Run = {
+    prompt: string
     calls: ToolCall[]
     results: ToolResultMessage[]
     answer: string
@@ -61,6 +62,7 @@ const runPi = async (prompt: string, tool: string, options: RunOptions = {}): Pr
     const assistant = messages.filter(isAssistant)
 
     return {
+        prompt,
         calls: assistant.flatMap(m =>
             m.content.filter((part): part is ToolCall => part.type === 'toolCall')
         ),

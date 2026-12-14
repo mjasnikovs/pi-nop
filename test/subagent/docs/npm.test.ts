@@ -201,6 +201,28 @@ describe('view', () => {
         expect(scopedHits).toBeGreaterThan(0)
     })
 
+    test('a registry error fails on the first request, without npm retries', async () => {
+        let hits = 0
+        const failing = Bun.serve({
+            port: 0,
+            fetch: () => {
+                hits++
+                return new Response('down', {status: 500})
+            }
+        })
+        process.env['npm_config_@down:registry'] = `http://127.0.0.1:${failing.port}/`
+
+        try {
+            await expect(view({name: '@down/pkg', spec: 'latest'}, cwd)).rejects.toThrow(
+                'npm failed: @down/pkg@latest (E500)'
+            )
+            expect(hits).toBe(1)
+        } finally {
+            delete process.env['npm_config_@down:registry']
+            void failing.stop(true)
+        }
+    })
+
     // On Windows npm runs under cmd.exe, and killing cmd.exe alone leaves npm running.
     test('an abort stops npm itself, so its registry request drops', async () => {
         const asked = Promise.withResolvers<Request>()

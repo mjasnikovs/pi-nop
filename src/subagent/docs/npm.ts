@@ -83,13 +83,14 @@ const npmCode = (error: unknown): string => {
 }
 
 // npm runs in the project, so .npmrc scopes, mirrors and auth hold, the same as an install would.
+// No fetch retries: npm's own take 70 s when the registry is down.
 const npm = async (
     target: Target,
     args: string[],
     cwd: string,
     signal?: AbortSignal
 ): Promise<string> =>
-    run('npm', args, cwd, signal).catch((error: unknown) => {
+    run('npm', ['--fetch-retries=0', ...args], cwd, signal).catch((error: unknown) => {
         unlessAborted(signal, error)
         const code = npmCode(error)
         const lead = missingCodes.includes(code) ? NpmErrors.Missing : NpmErrors.Failed

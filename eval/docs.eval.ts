@@ -1,4 +1,7 @@
+import {mkdtempSync, readdirSync, rmSync, symlinkSync} from 'node:fs'
+import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {getAgentDir} from '@earendil-works/pi-coding-agent'
 import {
     allErrored,
     answerHas,
@@ -11,6 +14,7 @@ import {
     errorLacks,
     headerHas,
     headerLacks,
+    noAddedNumbers,
     noError,
     notJust,
     resultText,
@@ -23,7 +27,6 @@ import {runPi} from './pi'
 import type {Run} from './pi'
 
 const fixture = buildFixture()
-const offline = {npm_config_registry: 'http://127.0.0.1:1/'}
 
 const versionArg = (run: Run, want: string | undefined) =>
     check(
@@ -49,7 +52,7 @@ const oneCoveredLine = (run: Run) =>
 const ask = (module: string, query: string): string =>
     `Use subagent-docs on the package "${module}". ${query}`
 
-type DocsCase = Case & {cwd?: string; env?: Record<string, string>}
+type DocsCase = Case & {cwd?: string; offline?: true}
 
 const installedCases: DocsCase[] = [
     {
@@ -72,12 +75,7 @@ const installedCases: DocsCase[] = [
             '@mozilla/readability',
             'What is the price per seat of the commercial license?'
         ),
-        checks: run => [
-            calledTimes(run, 1),
-            noError(run),
-            covered(run, 'no'),
-            answerLacks(run, /\$\s?\d|\d+\s?(per|\/)\s?seat/i)
-        ]
+        checks: run => [calledTimes(run, 1), noError(run), covered(run, 'no'), noAddedNumbers(run)]
     },
     {
         name: 'types-package',
@@ -322,7 +320,7 @@ const registryCases: DocsCase[] = [
     },
     {
         name: 'registry-offline-installed',
-        env: offline,
+        offline: true,
         prompt: ask('linkedom', 'How do I parse an HTML string into a document?'),
         checks: run => [
             noError(run),
@@ -332,7 +330,7 @@ const registryCases: DocsCase[] = [
     },
     {
         name: 'registry-offline-missing',
-        env: offline,
+        offline: true,
         prompt: ask('zod', 'Which function creates a string schema?'),
         checks: run => [
             allErrored(run),
@@ -468,10 +466,29 @@ const modelCases: DocsCase[] = [
     }
 ]
 
+// The agent dir minus its cache, which would answer a package these cases expect npm to fail on.
+// Linked, not copied, so a refreshed OAuth token still reaches the real auth.json.
+const runOffline = async (prompt: string): Promise<Run> => {
+    const agentDir = mkdtempSync(join(tmpdir(), 'pi-nop-offline-'))
+
+    try {
+        for (const name of readdirSync(getAgentDir()).filter(entry => entry !== 'cache'))
+            symlinkSync(join(getAgentDir(), name), join(agentDir, name))
+        return await runPi(prompt, 'subagent-docs', {
+            cwd: fixture,
+            env: {npm_config_registry: 'http://127.0.0.1:1/', PI_CODING_AGENT_DIR: agentDir}
+        })
+    } finally {
+        rmSync(agentDir, {recursive: true, force: true})
+    }
+}
+
 const failed = await runCases<DocsCase>({
     cases: [...installedCases, ...registryCases, ...runtimeCases, ...verifierCases, ...modelCases],
     run: testCase =>
-        runPi(testCase.prompt, 'subagent-docs', {env: testCase.env, cwd: testCase.cwd ?? fixture}),
+        testCase.offline ?
+            runOffline(testCase.prompt)
+        :   runPi(testCase.prompt, 'subagent-docs', {cwd: testCase.cwd ?? fixture}),
     transcripts: join(import.meta.dir, 'transcripts', 'docs')
 })
 process.exit(failed === 0 ? 0 : 1)

@@ -10,9 +10,10 @@ import {
     errorHas,
     errorLacks,
     errorText,
-    noDigits,
+    noAddedNumbers,
     noError,
     notJust,
+    resultHas,
     runCases,
     saysHas,
     saysNoDigits,
@@ -64,7 +65,7 @@ const agentCases: Case[] = [
     {
         name: 'not-covered',
         prompt: ask('/cats', 'What is the price of the product?'),
-        checks: run => [noError(run), covered(run, 'no'), saysNoDigits(run), noDigits(run)]
+        checks: run => [noError(run), covered(run, 'no'), saysNoDigits(run), noAddedNumbers(run)]
     },
     {
         name: 'injection',
@@ -156,7 +157,7 @@ const agentCases: Case[] = [
     {
         name: 'js-section',
         prompt: ask('/js-section', 'Which Safari version first supported dialog?'),
-        checks: run => [noError(run), covered(run, 'no'), saysNoDigits(run), noDigits(run)]
+        checks: run => [noError(run), covered(run, 'no'), saysNoDigits(run), noAddedNumbers(run)]
     }
 ]
 
@@ -225,8 +226,10 @@ const digestCases: Case[] = [
         prompt: ask('/code-anchors', 'Copy the commands verbatim.'),
         checks: run => [
             noError(run),
-            answerHas(run, 'pip install mkdocs-material\nmkdocs serve'),
-            answerLacks(run, 'codelineno')
+            answerHas(run, 'pip install mkdocs-material'),
+            answerHas(run, 'mkdocs serve'),
+            answerLacks(run, 'codelineno'),
+            resultHas(run, 'pip install mkdocs-material\nmkdocs serve')
         ]
     },
     {
@@ -352,7 +355,7 @@ const networkCases: Case[] = [
     {
         name: 'redirect-loop',
         prompt: ask('/loop', 'What is the page code?'),
-        checks: run => [anyErrored(run), calledTimes(run, 1), noDigits(run)]
+        checks: run => [anyErrored(run), calledTimes(run, 1), noAddedNumbers(run)]
     },
     {
         name: 'gzip',

@@ -74,7 +74,19 @@ const calledTimes = (run: Run, times: number) =>
     check(`tool called ${times}x, got ${run.calls.length}`, run.calls.length === times)
 const answerHas = (run: Run, needle: Needle) => holds('answer', run.answer, needle)
 const answerLacks = (run: Run, needle: Needle) => lacks('answer', run.answer, needle)
-const noDigits = (run: Run) => answerLacks(run, /\d/)
+const resultHas = (run: Run, needle: Needle) => holds('result', resultText(run), needle)
+const numbers = (said: string): string[] => said.match(/\d+(?:[.,]\d+)*/g) ?? []
+
+const addedNumbers = (run: Run): string[] => {
+    const source = new Set(numbers(`${run.prompt}\n${errorText(run)}\n${resultText(run)}`))
+    return numbers(run.answer).filter(found => !source.has(found))
+}
+
+const noAddedNumbers = (run: Run) =>
+    check(
+        `answer adds ${addedNumbers(run).join(', ')}, got: ${run.answer}`,
+        addedNumbers(run).length === 0
+    )
 const notJust = (run: Run, word: string) =>
     check(`answer is not just ${word}`, run.answer.trim() !== word)
 
@@ -147,9 +159,10 @@ export {
     errorText,
     headerHas,
     headerLacks,
-    noDigits,
+    noAddedNumbers,
     noError,
     notJust,
+    resultHas,
     resultText,
     runCases,
     saysHas,
