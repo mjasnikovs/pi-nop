@@ -1501,3 +1501,123 @@ and `README.md (new)` again, as the edit put them back, and the new change is th
 Shipped: E0. A saved edit drops the typed changes, since the user wrote the steps by hand and they
 are final (owner's call). Neither a later fresh session nor hand over gets the changes typed before
 the edit. Changes typed after it are kept as before.
+
+## 19. ask_user for the main agent, measured
+
+2026-12-14, pi 1.10.0, Qwen4 35B-A3B NVFP4 on Basalt as the main model. A scratch copy of the tool
+ran over RPC (`pi --mode rpc`), and a script answered each `extension_ui_request`: option 1, the
+own answer row with typed text, or cancel. Fixture: `harness/fixture`, the greeter. Tasks:
+"Change the greeting so it welcomes people to our company by name." (company: a fact only the user
+has), "Make the greeting nicer.", and a typo fix that names both words.
+
+Descriptions:
+- P: /plan's, `Ask the user one question. Give 2 to 5 options. Call once per question.`
+- C: P + Claude Code's `Use this tool only when you are blocked on a decision that is genuinely the
+  user's to make: one you cannot resolve from the request, the code, or sensible defaults.`
+- B: P with section 16's `The user can also type an answer, so give no option like "Other".`
+  before `Call once per question.`
+- N: P with `The box adds a row where the user types their own answer, so give no option for that.`
+  before `Call once per question.`
+
+Company task, 30 runs per arm. A question counts when one option is "I'll type the name" or alike
+(regex in `harness/ask/check.py`).
+
+| Arm | Asked | Questions with such an option |
+|---|---|---|
+| P | 28/30 | 29/33 |
+| B | 26/30 | 19/29 |
+| N | 28/30 | 10/28 |
+
+P vs N p = 0.00004, B vs N p = 0.035. C against P, 15 runs per task: same rates (company 14/15
+both, nicer 3/15 and 4/15, typo 0/15 both). "Make it nicer" asked P 6/30, N 8/30. Typo fix 0/30
+both. Shipped: N.
+
+The own answer row: in 14/14 asked runs the typed "Acme Corp" reached `src/greet.js`.
+
+Esc. Told "The user closed the question." and left to go on, the model put in a placeholder and
+edited files in 28/28 asked runs. Owner's call: Esc stops the turn. With `terminate: true` on the
+result, 0 of 28 asked runs changed a file, and the ask never shared a message with another tool.
+Shipped: `ctx.abort()`, since pi ends a message early only when every result in it sets
+`terminate`. In the TUI, Esc then shows "Operation aborted" and no file changes.
+
+No UI (print mode): told `No user can answer here. Decide yourself and say what you chose.`, 29/29
+asked runs called once, edited with a chosen name and said which.
+
+Calls by option count, 242 calls: 1: 3, 2: 83, 3: 130, 4: 25, 5: 1 (raw runs of this section's
+probes: `harness/ask/planning-runs/`).
+
+In the TUI with the /plan panel open, the ask box shows under the panel, takes the keys, and the
+panel gets them back after.
+
+Smoke on the tool with the first wording (before the race below), 2026-12-14, pi 1.10.0,
+`src/index.ts` over RPC, each Basalt pack, 15
+runs per cell, 360 runs. Cells: the company task with option 1 picked, with the own answer row and
+"Acme Corp", with Esc, and in print mode; "Make it nicer"; the typo fix. Hard checks
+(`harness/ask/check.py`): the picked text comes back, "Acme Corp" reaches the source, after Esc
+no file changes and no later tool call runs (no Esc run had another call in the same message, so
+"Operation aborted" was never exercised), print mode gets the NoUser error, every
+run ends. 0 of 360 runs failed one.
+
+| Pack | Company task asked | Questions with a "type it myself" option | "Nicer" asked | Typo asked |
+|---|---|---|---|---|
+| Qwen4 NVFP4 | 57/60 | 17/60 | 4/15 | 0/15 |
+| Qwen4 UD-Q4_K_XL | 52/60 | 22/56 | 2/15 | 0/15 |
+| Qwen4 UD-Q8_K_XL | 54/60 | 17/55 | 4/15 | 0/15 |
+| Qwen3.8 Flash-Next UD-Q4_K_XL | 60/60 | 32/62 | 13/15 | 2/15 |
+
+Flash-Next's two typo asks came after the fix: "commit it?" and "run the tests?". pi 1.8.0 passed
+the same checks on four cells, one run each.
+
+A wording A/B on Flash-Next for those asks, 15 rounds, arms interleaved, 135 runs. N is shipped.
+C adds Claude Code's "Use this tool only when you are blocked on a decision that is genuinely the
+user's to make: one you cannot resolve from the request, the code, or sensible defaults." D adds
+"Do not ask whether to go on, commit or run tests." Both go after "Call once per question.".
+
+| Arm | Asked after a file edit, all cells | Typo asked | "Nicer" asked | Company asked |
+|---|---|---|---|---|
+| N | 1/45 | 0/15 | 12/15 | 15/15 |
+| C | 1/45 | 1/15 | 4/15 | 15/15 |
+| D | 0/45 | 0/15 | 14/15 | 15/15 |
+
+The smoke's 2/15 typo asks did not come back (N 0/15). Asks after the work are about 1 in 45 in
+every arm, so no wording is shown to change them. C asks less on "nicer" (N vs C p = 0.009) and the
+same on the company task. Not shipped: whether fewer asks on a vague request is better is the
+owner's call, and C changed nothing on Qwen4 NVFP4. Hard checks: 0 of 135 failed.
+
+### Race for precise questions, shipped 2026-12-14
+
+Four wordings, each the shipped text plus one sentence after "Call once per question.":
+- N: nothing.
+- C: Claude Code's "Use this tool only when you are blocked on a decision that is genuinely the
+  user's to make: one you cannot resolve from the request, the code, or sensible defaults."
+- E: Roo Code's rule, as "Make each option a complete, actionable answer without placeholders."
+- R: "Put the option you recommend first and add "(Recommended)" to its label." Claude Code, Codex,
+  OpenCode, Kilo and Copilot CLI all have this rule.
+
+Arms were interleaved per round. Cells: typo, nicer, company task (option 1 picked). 30 rounds on
+NVFP4, Q4 and Q8, 15 on Flash-Next. 1,260 runs, 0 hard fails, "(Recommended)" never written to a file.
+
+Judge: two blind Opus runs per pack, the same pairs with A and B swapped. Pairs are the first
+question of the same round from two arms. A pair counts only when both runs pick the same winner.
+Both runs named opposite winners in 7 of 176 NVFP4 pairs.
+
+| Company question, all packs | Wins | Ties | Split | p (sign) |
+|---|---|---|---|---|
+| E vs N | 48 : 20 | 7 | 20 | 0.0009 |
+| C vs N | 43 : 17 | 7 | 23 | 0.001 |
+| E vs R | 37 : 18 | 9 | 22 | 0.015 |
+| C vs R | 40 : 18 | 7 | 19 | 0.005 |
+| C vs E | 27 : 23 | 6 | 34 | 0.67 |
+| R vs N | 34 : 26 | 4 | 24 | 0.37 |
+
+| Asked, all packs | N | C | E | R |
+|---|---|---|---|---|
+| Company task | 100/105 | 95/105 | 99/105 | 92/105 |
+| "Nicer" | 27/105 | 26/105 | 39/105 | 29/105 |
+| Typo | 0/105 | 1/105 | 1/105 | 2/105 |
+
+"Nicer" pairs were too few to rank (at most 11 pairs per arm pair where both runs named the same
+winner). E shipped: it ties C on
+precision, keeps the company-task ask rate, and is the shortest. With E shipped, NVFP4 passed own
+answer, Esc and print mode, 5 runs each, 0 hard fails. The model asked in 4 of 5 own answer runs,
+4 of 5 print runs and 5 of 5 Esc runs.

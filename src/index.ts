@@ -1,5 +1,6 @@
 import type {ExtensionAPI} from '@earendil-works/pi-coding-agent'
 
+import ask from './ask/ask'
 import config from './config/command'
 import webSearch from './search/search'
 import docsTool from './subagent/docs/docs'
@@ -13,5 +14,6 @@ export default function (pi: ExtensionAPI) {
     fetchTool(pi)
     docsTool(pi)
     webSearch(pi)
+    ask(pi)
     plan(pi)
 }

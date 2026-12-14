@@ -238,8 +238,16 @@ describe('askTool', () => {
         expect(show.mock.calls[0]?.[0].options).toEqual(['a', 'b', 'c', 'd', 'e'])
     })
 
-    test('the option limit reads as measured', () => {
-        expect(String(AskErrors.Options)).toBe('Give 2 to 5 options.')
+    test('the error texts and option limit read as measured', () => {
+        const {NotYet, Question, OnePerCall, Options, Evidence, Closed} = AskErrors
+        expect<string[]>([NotYet, Question, OnePerCall, Options, Evidence, Closed]).toEqual([
+            'Not asking yet. Give the GOAL line.',
+            'Ask the user one question.',
+            'One question per call. Ask again after this answer.',
+            'Give 2 to 5 options.',
+            'The evidence line is not in that file. Copy one whole line exactly, or use NONE.',
+            'The user closed the question.'
+        ])
         expect(askTool(host).description).toBe(
             'Ask the user one question. Give 2 to 5 options. Call once per question.'
         )

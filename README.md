@@ -42,6 +42,7 @@ The main agent calls these on its own. Name a tool in your prompt to make it use
 | `subagent-fetch` | What a query asks for from one web page, not the page. |
 | `subagent-docs` | An answer from an npm package's types and README, with the latest version. Reads the installed copy, or downloads one. |
 | `web-search` | Up to 10 results with title, URL and snippet. `exa` and `ddg` need no key. `brave` needs `BRAVE_SEARCH_API_KEY`. |
+| `ask_user` | Your answer to one question with 2 to 5 options. You can also type your own. Esc on the options stops the turn. In print or json mode the model decides alone. |
 
 A page or package has to fit in 75% of the subagent model's context window. A bigger one fails
 the call. On a small local model, pick a model with a larger window for `subagent-fetch` and

@@ -4,20 +4,19 @@ import {createReadTool, defineTool} from '@earendil-works/pi-coding-agent'
 import {stripTerminalSequences} from '@earendil-works/pi-tui'
 import {type Static, Type} from 'typebox'
 
+import {AskUserErrors, askToolName, distinctOptions, maxOptions} from '../ask/ask'
 import type {GoalTask} from './goal'
 import {goalTask} from './goal'
 
-const askToolName = 'ask_user'
 const none = 'NONE'
-const maxOptions = 5
 
 enum AskErrors {
     NotYet = 'Not asking yet. Give the GOAL line.',
-    Question = 'Ask the user one question.',
+    Question = AskUserErrors.Question,
     OnePerCall = 'One question per call. Ask again after this answer.',
-    Options = `Give 2 to ${maxOptions} options.`,
+    Options = AskUserErrors.Options,
     Evidence = 'The evidence line is not in that file. Copy one whole line exactly, or use NONE.',
-    Closed = 'The user closed the question.'
+    Closed = AskUserErrors.Closed
 }
 
 // Every string the model sees here was measured as written (PLANNING_MODE.md, section 10).
@@ -61,12 +60,6 @@ const sameQuestion = (left: string, right: string): boolean => {
 
     return key(left) === key(right)
 }
-
-const distinctOptions = (options: string[]): string[] => [
-    ...new Set(
-        options.map(option => stripTerminalSequences(option).trim()).filter(option => option !== '')
-    )
-]
 
 const isNone = ({file, line}: Evidence): boolean => file.trim() === none && line.trim() === none
 
