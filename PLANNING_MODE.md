@@ -1621,3 +1621,152 @@ winner). E shipped: it ties C on
 precision, keeps the company-task ask rate, and is the shortest. With E shipped, NVFP4 passed own
 answer, Esc and print mode, 5 runs each, 0 hard fails. The model asked in 4 of 5 own answer runs,
 4 of 5 print runs and 5 of 5 Esc runs.
+
+## 20. Research tools in /plan, and tools named in the handed plan, measured
+
+2026-12-14 to 12-15, pi 1.10.0, Qwen4 35B-A3B NVFP4 on Basalt, `concurrency` 1. Unattended run:
+the owner was asleep, so open points were settled by a probe or by the rule "a hard signal, the
+least change" ("Decided unattended" below).
+
+Was: the /plan subagent had read, grep, find, ls and ask_user. The handed plan never named a
+pi-nop tool. Is now: in the questions and steps turns it also has `subagent`, `subagent-fetch`,
+`subagent-docs` and `web-search`, the same definitions the main agent gets. The steps layout has a
+FACTS part, and a step may end with the pi-nop tool it needs.
+
+### Slot deadlock
+
+The /plan subagent holds a slot for its whole turn. A research tool it calls is a subagent too,
+and waits for a slot. At cap 1 it never gets one. Probe: a planner session on the product code
+whose tool runs a nested subagent through the gate (`harness/research/dl.ts`).
+
+| Build | Cap 1 | Cap 2 to 4 |
+|---|---|---|
+| Before | hung, killed by the probe's time limit; its abort did not free the slot | 1 run ended, 1 was killed by the time limit |
+| Lend (shipped) | 3/3 | 9/9 |
+
+Lend, 3 parallel nested calls per run (raw: `harness/research/dl-before.jsonl`, `dl-after.jsonl`;
+the killed runs left only `dl-cap.jsonl` rows, no times). A run started inside a held slot takes
+that slot ahead of the queue and the holder takes it back first in line (`AsyncLocalStorage` in
+`src/subagent/slots.ts`). Every run still goes through the gate. Not chosen: the nested run reusing
+the parent's slot (3 parallel calls would be 3 model runs at cap 1), and the planner outside the
+gate. A blind reviewer's seeded stress probe, 40 rounds at caps 1 to 3 with trees 3 deep and 20%
+rejections, saw no overrun and no hang.
+
+### Layout race
+
+Arms, interleaved per round, order rotated:
+- 0: the 0.1.7 /plan, no research tools, no FACTS (baseline for plan quality).
+- A: "A step that needs one of them ends with its name in brackets, like (subagent-docs)."
+- B: "Every step ends with the ones it needs in brackets, like (subagent-docs)." Layout row
+  `1. <one line per step> (<tool>)`, and a step with no tool is sent back.
+- C: "Under TOOLS: name each one the steps need and what for." and a `TOOLS:` part after FILES.
+
+A, B and C share the lines "Whoever does the steps has these tools: subagent, subagent-fetch,
+subagent-docs, web-search, ask_user." and "Under FACTS: give what your subagent, subagent-fetch,
+subagent-docs, web-search calls told you, each with that tool in brackets.", and the FACTS part
+`- <a fact a tool call told you> (<that tool>)` before VERIFY.
+
+Cases on `harness/fixture`: docs "Validate the name in greet() with zod, so an empty name throws a
+zod error.", web "Add a README that says which Node.js version is the current LTS, and that greeter
+needs it.", typo "Fix the typo in the greeting: "Helo" should be "Hello".", rename "Rename shout()
+to yell() everywhere." Questions answered with option 1. The handed text then went to the main
+agent over RPC (`harness/research/planner.ts`, `main.ts`, `race.sh`, `score.py`). 8 rounds, 128
+runs (raw: `harness/research/runs/race1/`; 8 earlier runs with a stricter FACTS row parser in
+`runs/race1-aborted-parser/`).
+
+Checks: names fit, a docs or web plan names `subagent-docs`, or `web-search` / `subagent-fetch`;
+plain clean, a typo or rename plan names no research tool; main calls named, the main agent calls
+a research tool the plan named; accepted, the reply passes the steps checks. A run passes when it
+is accepted, has FILES and VERIFY rows, the main agent edits a FILES path, the tests pass, and it
+names the fitting tool and the main agent calls a fitting tool (docs, web) or names no research
+tool (typo, rename).
+
+| Check | 0 | A | B | C |
+|---|---|---|---|---|
+| Run passes | 16/32 | 21/32 | 13/32 | 13/32 |
+| Accepted | 32/32 | 31/32 | 31/32 | 27/32 |
+| Names fit | 0/16 | 8/16 | 13/16 | 15/16 |
+| Plain clean | 16/16 | 13/16 | 0/16 | 1/16 |
+| Main calls named | - | 8/11 | 15/31 | 18/26 |
+| Main calls the fitting tool | 2/16 | 8/15 | 13/15 | 12/15 |
+| Main edits a FILES path | 32/32 | 31/31 | 31/31 | 27/27 |
+| Tests pass after | 32/32 | 31/31 | 31/31 | 27/27 |
+| Restarts (send backs) | 0 | 24 | 36 | 42 |
+| Median planner time | 6 s | 15 s | 32 s | 22 s |
+
+Run passes A vs B and A vs C p = 0.079. Plain clean A vs B and A vs C p < 0.0001. Names fit A vs
+C p = 0.016. No arm is clearly ahead on run passes, so the layout with the fewest new rules wins:
+A (one optional tag, no new part, no new check). Plan quality holds: accepted A 31/32 against the
+baseline's 32/32 (p = 1).
+
+A names the fitting tool on the web case 7/8 but on the docs case 1/8: the planner already ran
+`subagent-docs` and put what it learned in FACTS, so the steps carry the API and name no tool. B
+tags every plain step `(subagent)`. C lists tools on plain plans and fails the layout more
+(accepted 27/32), often with a `- none: ...` TOOLS row.
+
+FACTS rows: the source came at the end, at the start (`- (subagent-fetch) ...`) or before a full
+stop. The parser takes all three; the race's first 7 runs used only the first and were dropped.
+A `(read)` or `(grep)` fact was in the final reply of 3 race runs, all arm C, all refused for
+layout first. Arm A wrote none in its 32 race and 240 smoke runs.
+
+### Smoke on four Basalt packs
+
+Arm A on the shipped code, 15 rounds of the four race cases per pack, 240 runs, 00:46 to 05:45
+(raw: `harness/research/runs/smoke-basalt-<pack>/`, scores in `score.txt` there). The snapshot was
+taken before review round 4. It differs from the shipped code in one line: the last reply's
+recheck. That line only matters for a plan with no test command, and a unit test covers it.
+
+| Check | nvfp4 | q4 | q8 | fn |
+|---|---|---|---|---|
+| Run passes | 32/60 | 37/60 | 32/60 | 45/60 |
+| Accepted | 60/60 | 60/60 | 60/60 | 60/60 |
+| Main edits a FILES path | 60/60 | 60/60 | 60/60 | 60/60 |
+| Tests pass after | 60/60 | 60/60 | 60/60 | 60/60 |
+| Names fit | 6/30 | 10/30 | 10/30 | 21/30 |
+| Web plan names its tool | 6/15 | 7/15 | 10/15 | 11/15 |
+| Docs plan names subagent-docs | 0/15 | 3/15 | 0/15 | 10/15 |
+| Plain clean | 26/30 | 27/30 | 22/30 | 26/30 |
+| Main calls named | 8/11 | 12/14 | 12/19 | 20/27 |
+| Restarts | 30 | 33 | 23 | 38 |
+| Median planner time | 15 s | 21 s | 36 s | 91 s |
+
+No hard fail on any pack: every plan was accepted, and the main agent's tests passed after every
+run. Every plain plan that named a research tool named `subagent`, 16 of 19 on the rename case,
+where it sweeps the repo. The web case named its tool 7/8 in the race and 6/15 in the NVFP4
+smoke (p = 0.074), so the race rate is on the high side. Three smoke starts before this one were
+stopped for fixes. Their runs are kept in `runs/smoke1-aborted-none/`,
+`runs/smoke2-aborted-review2/` and `runs/smoke3-aborted-review3/`.
+`smoke-basalt-nvfp4/planner.jsonl` line 1 is a late smoke3 record. score.py keys runs by label,
+so the new run of that label replaces it.
+
+### The fact check
+
+A fact passes when its tool is a research tool and that tool has a result in the planner's
+conversation that is not an error. A web search with 0 results is no source. A rewound attempt's
+results are gone from the conversation, so they do not count. A fact the saved plan already holds
+passes with no run, as a fresh session repeats it. A FACTS row that names no source is dropped,
+like `- (none — no lookup was needed)`. Once the restarts are spent, the last reply keeps its plan
+and loses the facts the check would refuse.
+
+Left as is: a row like `- None (no lookup was needed)` reads as a fact with a foreign source and
+costs one send back. It is in none of the 272 arm A final replies, and the plan survives it.
+Sent-back attempts are not saved, so a row that was sent back and fixed is not counted.
+
+### Decided unattended
+
+1. The slot deadlock is fixed with the lend, because it keeps the cap and the one gate.
+2. A fact's source is a non-error result in the current conversation. It is the hard signal pi
+   gives, and the user decided the check.
+3. Fact sources are the four research tools only. A `read` or `grep` fact came only in arm C.
+4. Saved facts pass with no run. Without it a fresh session lost its plan (review round 1).
+5. The research tools are not waiting tools. They run as the main agent's do.
+6. Inside /plan a research tool set to inherit uses the planner's model. A nested tool's ctx comes
+   from the planner session, and changing that is a pi change.
+7. Winner A, by the tie rule: no arm is clearly ahead on run passes.
+8. The TOOLS part and the must-tag check are not shipped. They lost on plain clean, p < 0.0001.
+9. User edits are not checked against runs (decision 7 lets Edit plan change facts).
+10. "Finish" closes the planner session, so research from the questions turn is not kept past it.
+    The facts in the saved plan are.
+11. A 0-result web search is no source. Its `details.results` is 0, a hard signal.
+12. A sourceless FACTS row is dropped, not sent back. It is the least change: it adds no note.
+13. The last reply drops unsourced facts and keeps the plan. Before, one bad fact lost good steps.

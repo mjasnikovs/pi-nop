@@ -21,6 +21,7 @@ const plan: Steps = {
         {path: 'src/greet.js', state: 'existing'},
         {path: 'src/cli.js', state: 'existing'}
     ],
+    facts: [],
     verify: []
 }
 describe('writes', () => {
@@ -115,6 +116,7 @@ describe('progress', () => {
                 {path: 'src/greet.js', state: 'existing'},
                 {path: './src/greet.js', state: 'existing'}
             ],
+            facts: [],
             verify: []
         }
         expect(await progress(cwd, twice, ['src/greet.js'])).toMatchObject({
@@ -132,6 +134,7 @@ describe('progress', () => {
                 {path: 'src/web', state: 'new'},
                 {path: 'src/greet.js', state: 'existing'}
             ],
+            facts: [],
             verify: []
         }
         test('is written once a file inside it is, with or without its slash', async () => {
@@ -164,6 +167,7 @@ describe('a file changed on disk since hand over', () => {
             {path: 'dist/out.js', state: 'new'},
             {path: 'src/greet.js', state: 'existing'}
         ],
+        facts: [],
         verify: []
     }
 

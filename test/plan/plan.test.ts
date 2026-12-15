@@ -22,6 +22,11 @@ type Tool = {execute: (id: string, params: unknown, signal?: AbortSignal) => Pro
 type SessionOptions = {prompt: string; customTools: Tool[]; waitingTools: string[]}
 
 const stepsReply = 'STEPS:\n1. Fix greet.\nFILES:\n- src/greet.js (existing)\nVERIFY:\n- npm test'
+const zodFact = {text: 'zod 4 has z.email()', tool: 'subagent-docs'}
+const factsReply = stepsReply.replace(
+    '\nVERIFY:',
+    '\nFACTS:\n- zod 4 has z.email() (subagent-docs)\nVERIFY:'
+)
 const textOf = (task: SubagentTask): string => (typeof task === 'string' ? task : task())
 const prompt = mock(
     (
@@ -33,7 +38,7 @@ const prompt = mock(
     ) => {
         const text = textOf(task).endsWith(stepsRules) ? stepsReply : 'GOAL: Fix the typo.'
         onUpdate?.({type: 'turn', text: 'reading', details: {} as never})
-        return Promise.resolve({text, details: {} as never})
+        return Promise.resolve({text, details: {} as never, ran: [] as string[]})
     }
 )
 const dispose = mock(() => undefined)
@@ -46,7 +51,9 @@ type Configured = {
     thinkingLevel?: string
 }
 const configuredOptions = mock((): Configured => ({cwd: '/repo', prompt: '', tools: []}))
+const realSubagent = await import('../../src/subagent/subagent')
 await mock.module('../../src/subagent/subagent', () => ({
+    ...realSubagent,
     subagentSession,
     configuredOptions
 }))
@@ -160,11 +167,12 @@ const none = {file: 'NONE', line: 'NONE'}
 const greeting = {question: 'Which greeting?', options: ['Hello', 'Hi'], evidence: none}
 const testing = {question: 'Add a test?', options: ['Yes', 'No'], evidence: none}
 const turn = {type: 'turn' as const, text: '', details: {} as never}
-const done = {text: 'DONE', details: {} as never}
-const noSteps = {steps: [], files: [], verify: []}
+const done = {text: 'DONE', details: {} as never, ran: []}
+const noSteps = {steps: [], files: [], facts: [], verify: []}
 const planned = {
     steps: ['Fix greet.'],
     files: [{path: 'src/greet.js', state: 'existing'}],
+    facts: [],
     verify: ['npm test']
 }
 const idleEntry = {
@@ -356,7 +364,11 @@ describe('/plan', () => {
         type('fix the greeting')
         panel?.handleInput(enter)
         await settle()
-        prompt.mockResolvedValueOnce({text: 'I changed it to use emoji.', details: {} as never})
+        prompt.mockResolvedValueOnce({
+            text: 'I changed it to use emoji.',
+            details: {} as never,
+            ran: []
+        })
         type('use emoji')
         panel?.handleInput(enter)
         await settle()
@@ -418,7 +430,11 @@ describe('/plan', () => {
         type('fix the greeting')
         panel?.handleInput(enter)
         await settle()
-        prompt.mockResolvedValueOnce({text: 'I changed it to use emoji.', details: {} as never})
+        prompt.mockResolvedValueOnce({
+            text: 'I changed it to use emoji.',
+            details: {} as never,
+            ran: []
+        })
         type('use emoji')
         panel?.handleInput(enter)
         await settle()
@@ -437,7 +453,7 @@ describe('/plan', () => {
         prompt.mockImplementationOnce((_task, _signal, onUpdate) => {
             onUpdate?.(silent)
             onUpdate?.(silent)
-            return Promise.resolve({text: 'GOAL: Fix the typo.', details: {} as never})
+            return Promise.resolve({text: 'GOAL: Fix the typo.', details: {} as never, ran: []})
         })
         await commands.get('plan')?.handler('fix', ctx)
         await settle()
@@ -473,7 +489,7 @@ describe('/plan', () => {
     test('accept clears a stale error', async () => {
         await commands.get('plan')?.handler('fix', ctx)
         await settle()
-        prompt.mockResolvedValueOnce({text: 'I did it.', details: {} as never})
+        prompt.mockResolvedValueOnce({text: 'I did it.', details: {} as never, ran: []})
         type('also rename it')
         panel?.handleInput(enter)
         await settle()
@@ -590,7 +606,7 @@ describe('/plan', () => {
     })
 
     test('no GOAL line shows an error and keeps the old state', async () => {
-        prompt.mockResolvedValueOnce({text: 'I did it.', details: {} as never})
+        prompt.mockResolvedValueOnce({text: 'I did it.', details: {} as never, ran: []})
         await commands.get('plan')?.handler('', ctx)
         type('fix')
         panel?.handleInput(enter)
@@ -628,7 +644,7 @@ describe('/plan', () => {
     })
 
     test('a first request with no GOAL line keeps the request and offers Try again', async () => {
-        prompt.mockResolvedValueOnce({text: 'I did it.', details: {} as never})
+        prompt.mockResolvedValueOnce({text: 'I did it.', details: {} as never, ran: []})
         await commands.get('plan')?.handler('fix the greeting', ctx)
         await settle()
 
@@ -645,7 +661,7 @@ describe('/plan', () => {
         prompt.mockRejectedValueOnce(new Error('boom'))
         await commands.get('plan')?.handler('fix the greeting', ctx)
         await settle()
-        prompt.mockResolvedValueOnce({text: 'I did it.', details: {} as never})
+        prompt.mockResolvedValueOnce({text: 'I did it.', details: {} as never, ran: []})
         type('fix it')
         panel?.handleInput(enter)
         await settle()
@@ -719,7 +735,13 @@ describe('/plan', () => {
 
         expect(subagentSession).toHaveBeenCalledTimes(1)
         expect(subagentSession.mock.calls[0]?.[0]).toMatchObject({
-            customTools: [{name: 'ask_user'}],
+            customTools: [
+                {name: 'ask_user'},
+                {name: 'subagent'},
+                {name: 'subagent-fetch'},
+                {name: 'subagent-docs'},
+                {name: 'web-search'}
+            ],
             waitingTools: ['ask_user']
         })
         expect(taskOf(-1)).toBe(acceptRules)
@@ -847,7 +869,7 @@ describe('/plan', () => {
         const said: string[] = []
         prompt.mockImplementationOnce(async () => {
             said.push(await tool().execute('id', greeting).then(String, String))
-            return {text: 'GOAL: Fix the typo.', details: {} as never}
+            return {text: 'GOAL: Fix the typo.', details: {} as never, ran: []}
         })
         await openWithGoal()
 
@@ -1053,11 +1075,11 @@ describe('/plan', () => {
             panel?.handleInput(enter)
             await untilPlanned()
         }
-        test('the steps turn runs without the ask tool, the turns before it with it', async () => {
+        test('the goal turn runs without research, the steps turn without the ask tool', async () => {
             await withSteps()
 
             expect(prompt.mock.calls.map(call => call[4])).toEqual([
-                undefined,
+                ['subagent', 'subagent-fetch', 'subagent-docs', 'web-search'],
                 undefined,
                 ['ask_user']
             ])
@@ -1074,6 +1096,65 @@ describe('/plan', () => {
         }
 
         const check = (): SendBack => prompt.mock.calls.at(-1)?.[3] as SendBack
+        test('facts whose tools returned are saved and shown', async () => {
+            await openWithGoal()
+            prompt.mockResolvedValueOnce(done)
+            prompt.mockResolvedValueOnce({
+                text: factsReply,
+                details: {} as never,
+                ran: ['subagent-docs']
+            })
+            panel?.handleInput(enter)
+            await untilPlanned()
+
+            expect(lastEntry()).toMatchObject({facts: [zodFact]})
+            expect(screen()).toContain('zod 4 has z.email() (subagent-docs)')
+        })
+
+        test('a last reply with an unsourced fact keeps its plan and drops the fact', async () => {
+            await saved({...planned, facts: [zodFact]})
+            prompt.mockResolvedValueOnce({
+                text: factsReply.replace(
+                    'FACTS:',
+                    'FACTS:\n- node 26 is LTS (web-search)\n- x (read)'
+                ),
+                details: {} as never,
+                ran: ['read']
+            })
+            type('no test')
+            panel?.handleInput(enter)
+            await until(() => appendEntry.mock.calls.length > 0)
+
+            expect(lastEntry()).toMatchObject({facts: [zodFact]})
+        })
+
+        test('a last reply with no test command and a dropped fact is still saved', async () => {
+            await saved(planned)
+            prompt.mockResolvedValueOnce({
+                text: factsReply.replace(/VERIFY:[\s\S]*$/, 'VERIFY:\n- none'),
+                details: {} as never,
+                ran: []
+            })
+            type('no test')
+            panel?.handleInput(enter)
+            await until(() => appendEntry.mock.calls.length > 0)
+
+            expect(lastEntry()).toMatchObject({facts: [], verify: []})
+        })
+
+        test('a fresh session may repeat the saved facts with no run of its own', async () => {
+            await saved({...planned, facts: [zodFact]})
+            prompt.mockImplementationOnce(() => new Promise(() => undefined))
+            type('no test')
+            panel?.handleInput(enter)
+            await until(() => prompt.mock.calls.length === 1)
+
+            expect(await check()(factsReply, [])).toBeUndefined()
+            expect(await check()(factsReply.replace('email', 'url'), [])).toContain(
+                'No subagent-docs call returned'
+            )
+        })
+
         test('the questions run ending starts the steps run in the same session', async () => {
             await withSteps()
 
@@ -1102,7 +1183,8 @@ describe('/plan', () => {
             await withSteps()
             prompt.mockResolvedValueOnce({
                 text: 'STEPS:\n1. Fix greet.\n2. Update the README.\nFILES:\n- README.md (existing)\nVERIFY:\nbun test',
-                details: {} as never
+                details: {} as never,
+                ran: []
             })
             type('also the README')
             panel?.handleInput(enter)
@@ -1121,17 +1203,17 @@ describe('/plan', () => {
         test('the check handed to the subagent sends back a bad layout and a wrong tag', async () => {
             await withSteps()
 
-            expect(await check()('I did it.')).toBe(layoutNote)
+            expect(await check()('I did it.', [])).toBe(layoutNote)
             expect(
-                await check()('STEPS:\n1. x\nFILES:\n- src/none.js (existing)\nVERIFY:')
+                await check()('STEPS:\n1. x\nFILES:\n- src/none.js (existing)\nVERIFY:', [])
             ).toContain('src/none.js is marked existing but is not on disk.')
-            expect(await check()('STEPS:\n1. x\nFILES:\n- README.md (new)\nVERIFY:')).toContain(
+            expect(await check()('STEPS:\n1. x\nFILES:\n- README.md (new)\nVERIFY:', [])).toContain(
                 'README.md is marked new but is on disk.'
             )
-            expect(await check()('STEPS:\n1. x\nFILES:\n- src/greet.js (existing)')).toBe(
+            expect(await check()('STEPS:\n1. x\nFILES:\n- src/greet.js (existing)', [])).toBe(
                 layoutNote
             )
-            expect(await check()(stepsReply)).toBeUndefined()
+            expect(await check()(stepsReply, [])).toBeUndefined()
         })
 
         test('a last reply that fails the check is a failed run, and plan steps starts cold', async () => {
@@ -1139,7 +1221,8 @@ describe('/plan', () => {
             prompt.mockResolvedValueOnce(done)
             prompt.mockResolvedValueOnce({
                 text: 'STEPS:\n1. x\nFILES:\n- src/none.js (existing)\nVERIFY:',
-                details: {} as never
+                details: {} as never,
+                ran: []
             })
             panel?.handleInput(enter)
             await until(() => screen().includes(noStepsLine))
@@ -1158,7 +1241,7 @@ describe('/plan', () => {
         test('a reply with no layout is a failed run too', async () => {
             await openWithGoal()
             prompt.mockResolvedValueOnce(done)
-            prompt.mockResolvedValueOnce({text: 'I did it.', details: {} as never})
+            prompt.mockResolvedValueOnce({text: 'I did it.', details: {} as never, ran: []})
             panel?.handleInput(enter)
             await until(() => screen().includes(noStepsLine))
 
@@ -1197,11 +1280,11 @@ describe('/plan', () => {
             prompt.mockResolvedValueOnce(done)
             prompt.mockImplementationOnce(() => {
                 setImmediate(() => handlers.get('session_shutdown')?.({}, ctx))
-                return Promise.resolve({text: stepsReply, details: {} as never})
+                return Promise.resolve({text: stepsReply, details: {} as never, ran: []})
             })
             panel?.handleInput(enter)
             await until(() => prompt.mock.calls.length === 3)
-            await check()(stepsReply)
+            await check()(stepsReply, [])
             await settle()
 
             expect(lastEntry()).toEqual({...goalEntry, accepted: true, asked: true})
@@ -1262,7 +1345,7 @@ describe('/plan', () => {
         })
 
         const typedChange = (text: string, count: number) => {
-            prompt.mockResolvedValueOnce({text: stepsReply, details: {} as never})
+            prompt.mockResolvedValueOnce({text: stepsReply, details: {} as never, ran: []})
             type(text)
             panel?.handleInput(enter)
             return until(() => (lastEntry() as PlanState).changes.length === count)
@@ -1443,7 +1526,8 @@ describe('/plan', () => {
                     stepsReply.replace('src/greet.js', 'README.md'),
                     {files: [{path: 'README.md', state: 'existing'}]}
                 ],
-                ['commands', `${stepsReply}\n- bun test`, {verify: ['npm test', 'bun test']}]
+                ['commands', `${stepsReply}\n- bun test`, {verify: ['npm test', 'bun test']}],
+                ['facts', factsReply, {facts: [zodFact]}]
             ])('an edit of the %s alone is saved', async (_part, text, changed) => {
                 await saved(planned)
                 edits(text)
@@ -1536,6 +1620,18 @@ describe('/plan', () => {
                 await shownAgain()
 
                 expect(editor).toHaveBeenCalledTimes(1)
+                expect(appendEntry).not.toHaveBeenCalled()
+            })
+
+            test('a plan with facts, left as it was, is not saved again', async () => {
+                await saved({...planned, facts: [zodFact]})
+                editor.mockImplementationOnce((_title, text) => Promise.resolve(text))
+                pick(1)
+                await shownAgain()
+
+                expect(editor.mock.calls[0]?.[1]).toContain(
+                    'FACTS:\n- zod 4 has z.email() (subagent-docs)'
+                )
                 expect(appendEntry).not.toHaveBeenCalled()
             })
 

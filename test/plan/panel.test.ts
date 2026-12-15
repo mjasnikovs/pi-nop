@@ -71,6 +71,7 @@ const state = (over: Partial<PanelState> = {}): PanelState => ({
     decisions: [],
     steps: [],
     files: [],
+    facts: [],
     verify: [],
     running: false,
     status: '',
@@ -445,6 +446,20 @@ describe('PlanPanel', () => {
                 expect(text()).toContain('3. Run the tests.\n\n→')
             })
 
+            test('the facts count follows the tracked files and the outside files', () => {
+                const fact = {text: 'zod 4 has z.email()', tool: 'subagent-docs'}
+                panel.setState({...handed, facts: [fact]})
+                for (let cut = 1; !text().includes('Files: 1/2'); cut += 1)
+                    limit = panel.render(width).length - cut
+
+                expect(text()).toContain('Files: 1/2\nOutside: 1\nFacts: 1\n')
+                panel.setState({...handed, files: [], facts: [fact]})
+                for (let cut = 1; !text().includes('Outside: 1'); cut += 1)
+                    limit = panel.render(width).length - cut
+
+                expect(text()).toContain('Outside: 1\nFacts: 1\n')
+            })
+
             test('the rows stop the tracking or close, and typed text goes nowhere', () => {
                 panel.setState(handed)
                 type(panel, 'more')
@@ -492,6 +507,20 @@ describe('PlanPanel', () => {
                 expect(text()).toContain('…')
                 expect(text()).toContain('FILES\nsrc/greet.js (existing)')
                 expect(panel.render(width).length).toBeLessThanOrEqual(limit)
+            })
+
+            test('the facts become a count with the files', () => {
+                const fact = {text: 'zod 4 has z.email()', tool: 'subagent-docs'}
+                panel.setState(state({...long, facts: [fact]}))
+                const full = panel.render(width).length
+                expect(text()).toContain(
+                    'test/greet.test.js (new)\n\nFACTS\n- zod 4 has z.email() (subagent-docs)\n'
+                )
+                for (let cut = 1; !text().includes('Files: 2') && cut < full; cut += 1)
+                    limit = full - cut
+
+                expect(text()).toContain('Files: 2\nFacts: 1\n')
+                expect(text()).not.toContain('FACTS')
             })
 
             test('then the files shrink to a count', () => {

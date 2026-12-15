@@ -15,7 +15,7 @@ import type {Focusable} from '../config/box'
 import {oneLine} from '../subagent/subagentTui'
 import {formatElapsed, Spinner, spinnerFrames} from '../tui/spinner'
 import type {Decision, Question} from './ask'
-import type {Steps} from './steps'
+import type {Fact, Steps} from './steps'
 import type {Progress, StepMark} from './track'
 
 const steps = ['Goal', 'Questions', 'Steps', 'Hand over'] as const
@@ -219,12 +219,13 @@ const fileMark = (theme: Theme, written: boolean | undefined): string => {
 const outsideCount = (outside: string[]): string[] =>
     outside.length === 0 ? [] : [`Outside: ${String(outside.length)}`]
 
-const fileCount = ({files, progress}: Planned): string[] => {
+const fileCount = ({files, facts, progress}: Planned): string[] => {
     const outside = outsideCount(progress?.outside ?? [])
+    const learned = facts.length === 0 ? [] : [`Facts: ${String(facts.length)}`]
 
-    if (files.length === 0) return outside
-    if (progress === undefined) return [`Files: ${String(files.length)}`]
-    return [`Files: ${String(progress.written)}/${String(progress.total)}`, ...outside]
+    if (files.length === 0) return [...outside, ...learned]
+    if (progress === undefined) return [`Files: ${String(files.length)}`, ...learned]
+    return [`Files: ${String(progress.written)}/${String(progress.total)}`, ...outside, ...learned]
 }
 
 const titled = (theme: Theme, title: string, lines: string[]): string[] =>
@@ -249,13 +250,23 @@ const fileList = (theme: Theme, plan: Planned, width: number): string[] =>
         )
     )
 
-const fileRows = (theme: Theme, plan: Planned, width: number, counted: boolean): string[] => {
+const factRows = (theme: Theme, facts: Fact[], width: number): string[] =>
+    titled(
+        theme,
+        'FACTS',
+        facts.flatMap(({text, tool}) =>
+            wrapTextWithAnsi(`- ${shown(text)} ${theme.fg('dim', `(${tool})`)}`, width)
+        )
+    )
+
+const fileRows = (theme: Theme, plan: Planned, width: number, short: boolean): string[] => {
     const counts = fileCount(plan)
 
-    if (counted) return counts.length === 0 ? [] : ['', ...counts]
+    if (short) return counts.length === 0 ? [] : ['', ...counts]
     return [
         ...fileList(theme, plan, width),
-        ...outsideRows(theme, plan.progress?.outside ?? [], width)
+        ...outsideRows(theme, plan.progress?.outside ?? [], width),
+        ...factRows(theme, plan.facts, width)
     ]
 }
 
@@ -363,6 +374,7 @@ class PlanPanel implements Focusable {
         decisions: [],
         steps: [],
         files: [],
+        facts: [],
         verify: [],
         running: false,
         status: ''

@@ -14,7 +14,7 @@ import {
 } from '../../src/subagent/subagentTui'
 import {idleTicks, spinnerFrames, spinnerIntervalMs} from '../../src/tui/spinner'
 
-// The tests drive the renderers the way registerSubagentTool does: name and title come from args.
+// The tests drive the renderers the way subagentTool does: name and title come from args.
 const renderCall = (args: {task?: string} | undefined, theme: Theme, ctx: TestContext) =>
     renderCallTui('subagent', args?.task, theme, ctx as never)
 const renderResult = (

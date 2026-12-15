@@ -33,6 +33,7 @@ const reply = [
 const plan = {
     steps: ['Fix greet.', 'Add a test.'],
     files: [existing('src/greet.js'), created('test/greet.test.js')],
+    facts: [],
     verify: ['npm test']
 }
 const tail = '\nVERIFY:\n- npm test'
@@ -42,6 +43,7 @@ describe('wording', () => {
     test('the rules and the layout are the measured text', () => {
         expect(stepsLayout).toBe(
             'STEPS:\n1. <one line per step>\nFILES:\n- <path> (existing|new)\n'
+                + 'FACTS:\n- <a fact a tool call told you> (<that tool>)\n'
                 + "VERIFY:\n- <the project's test command, nothing else on the line>"
         )
         expect(stepsRules).toBe(
@@ -49,6 +51,9 @@ describe('wording', () => {
                 'The questions are done.',
                 'You are planning, not implementing. Do not change any file.',
                 'Now plan the steps that reach the goal, in order. Read the code you need.',
+                'Whoever does the steps has these tools: subagent, subagent-fetch, subagent-docs, web-search, ask_user.',
+                'A step that needs one of them ends with its name in brackets, like (subagent-docs).',
+                'Under FACTS: give what your subagent, subagent-fetch, subagent-docs, web-search calls told you, each with that tool in brackets.',
                 'Answer with this layout and nothing else:',
                 stepsLayout
             ].join('\n')
@@ -79,6 +84,7 @@ describe('parseSteps', () => {
         expect(parseSteps(marked)).toEqual({
             steps: ['Fix it.'],
             files: [existing('src/greet.js'), created('b.js')],
+            facts: [],
             verify: []
         })
     })
@@ -88,6 +94,7 @@ describe('parseSteps', () => {
         expect(parseSteps(early)).toEqual({
             steps: ['Fix it.'],
             files: [created('b.js')],
+            facts: [],
             verify: ['npm test']
         })
     })
@@ -101,6 +108,7 @@ describe('parseSteps', () => {
         expect(parseSteps(`STEPS:\n1. Run the tests.\nFILES:${tail}`)).toEqual({
             steps: ['Run the tests.'],
             files: [],
+            facts: [],
             verify: ['npm test']
         })
     })
@@ -224,6 +232,7 @@ describe('parseSteps', () => {
             expect(parseSteps(`VERIFY:\n${head}${tail}`)).toEqual({
                 steps: ['Fix it.'],
                 files: [created('a.js')],
+                facts: [],
                 verify: ['npm test']
             })
         })
@@ -311,16 +320,16 @@ describe('sendBackSteps', () => {
     const check = sendBackSteps(cwd, undefined)
     const tagged = (row: string) => `STEPS:\n1. Fix it.\nFILES:\n${row}${tail}`
     test('a plan that matches the disk is accepted', async () => {
-        expect(await check(reply)).toBeUndefined()
+        expect(await check(reply, [])).toBeUndefined()
     })
 
     test('a reply with no layout gets the layout note', async () => {
-        expect(await check('')).toBe(layoutNote)
-        expect(await check('GOAL: Fix the typo.')).toBe(layoutNote)
+        expect(await check('', [])).toBe(layoutNote)
+        expect(await check('GOAL: Fix the typo.', [])).toBe(layoutNote)
     })
 
     test('a file wrongly tagged existing gets the measured note', async () => {
-        expect(await check(tagged('- src/none.js (existing)'))).toBe(
+        expect(await check(tagged('- src/none.js (existing)'), [])).toBe(
             '[SYSTEM NOTE: src/none.js is marked existing but is not on disk. '
                 + 'Mark a file the plan creates as new. '
                 + `Answer again with this layout and nothing else:\n${stepsLayout}]`
@@ -328,7 +337,7 @@ describe('sendBackSteps', () => {
     })
 
     test('a file wrongly tagged new gets the measured note', async () => {
-        expect(await check(tagged('- README.md (new)'))).toBe(
+        expect(await check(tagged('- README.md (new)'), [])).toBe(
             '[SYSTEM NOTE: README.md is marked new but is on disk. Mark it existing. '
                 + `Answer again with this layout and nothing else:\n${stepsLayout}]`
         )
@@ -342,7 +351,9 @@ describe('stepsText', () => {
     })
 
     test('no steps is no text', () => {
-        expect(stepsText({steps: [], files: [existing('a.js')], verify: ['npm test']})).toBe('')
+        expect(
+            stepsText({steps: [], files: [existing('a.js')], facts: [], verify: ['npm test']})
+        ).toBe('')
     })
 
     test('no command is no VERIFY part, and each command gets a dash', () => {
@@ -366,6 +377,7 @@ describe('editText', () => {
         const marked = {
             steps: ['Add `export * from` to **index.ts**.', '1) Keep the old step number.'],
             files: [existing('src/index.ts')],
+            facts: [],
             verify: ['bun test --coverage', 'npm run `lint`']
         }
         expect(parseSteps(editText(marked))).toEqual(marked)
@@ -425,6 +437,135 @@ describe('stepsTask', () => {
     test('earlier changes go nowhere without a new change', () => {
         expect(stepsTask(head, {...typed, changes: ['no README']})).toBe(
             [...head, '', stepsRules].join('\n')
+        )
+    })
+})
+
+describe('FACTS', () => {
+    const facts = (rows: string) =>
+        parseSteps(`STEPS:\n1. Fix it.\nFILES:\n- src/greet.js (existing)\nFACTS:\n${rows}${tail}`)
+    const fact = (text: string, tool: string) => ({text, tool})
+    test('a fact names its source at the end or the start, a full stop may follow', () => {
+        expect(
+            facts(
+                '- zod 4 has z.email() (subagent-docs)\n- (web-search) Node 26 is LTS\n- v24 is old (web-search).'
+            )?.facts
+        ).toEqual([
+            fact('zod 4 has z.email()', 'subagent-docs'),
+            fact('Node 26 is LTS', 'web-search'),
+            fact('v24 is old', 'web-search')
+        ])
+    })
+
+    test('of two brackets, the one that names a research tool is the source', () => {
+        expect(facts('- (beta) z.email() exists (subagent-docs)')?.facts).toEqual([
+            fact('(beta) z.email() exists', 'subagent-docs')
+        ])
+        expect(facts('- (subagent-fetch) Node 26 is LTS (Lithium)')?.facts).toEqual([
+            fact('Node 26 is LTS (Lithium)', 'subagent-fetch')
+        ])
+    })
+
+    test('no FACTS part, an empty one and a none row are no facts', () => {
+        expect(parseSteps(reply)?.facts).toEqual([])
+        expect(facts('')?.facts).toEqual([])
+        expect(facts('- none')?.facts).toEqual([])
+        expect(facts('- `zod` 4 has `z.email()` (subagent-docs)')?.facts).toEqual([
+            fact('zod 4 has z.email()', 'subagent-docs')
+        ])
+        expect(facts('- (none — no lookup was needed)\n- None needed.')?.facts).toEqual([])
+        expect(facts('- None of zod is async (subagent-docs)')?.facts).toEqual([
+            fact('None of zod is async', 'subagent-docs')
+        ])
+    })
+
+    test('a row that names no source is no fact, and FACTS stays out of the files', () => {
+        expect(facts('- zod has z.email()\n- No research was needed.\n- N/A')?.facts).toEqual([])
+        expect(facts('zod 4 has z.email() (subagent-docs)')?.facts).toEqual([
+            fact('zod 4 has z.email()', 'subagent-docs')
+        ])
+        expect(facts('- a.js (new)')?.files).toEqual([existing('src/greet.js')])
+    })
+
+    // A row matched in quadratic time runs this into the test runner's time limit.
+    test('a long gap in a fact row costs no time', () => {
+        const gap = ' '.repeat(500_000)
+        expect(facts(`- a${gap}b (web-search)\n- (web-search)${gap}c`)?.facts).toEqual([
+            fact(`a${gap}b`, 'web-search'),
+            fact('c', 'web-search')
+        ])
+    })
+
+    test('FACTS after VERIFY is not a command', () => {
+        expect(parseSteps(`${reply}\nFACTS:\n- x (web-search)`)).toBeUndefined()
+        expect(parseSteps('STEPS:\n1. x\nFILES:\nVERIFY:\nnpm test\nFACTS:')).toBeUndefined()
+    })
+
+    test('a step keeps the tool it ends with, as text', () => {
+        const tagged = parseSteps('STEPS:\n1. Look up zod (subagent-docs)\nFILES:\nVERIFY:')
+        expect(tagged?.steps).toEqual(['Look up zod (subagent-docs)'])
+    })
+
+    test('stepsText writes the facts before VERIFY, and they parse back', () => {
+        const learned = {...plan, facts: [fact('zod 4 has z.email()', 'subagent-docs')]}
+        expect(stepsText(learned)).toContain(
+            '- test/greet.test.js (new)\nFACTS:\n- zod 4 has z.email() (subagent-docs)\nVERIFY:'
+        )
+        expect(parseSteps(stepsText(learned))).toEqual(learned)
+        expect(parseSteps(editText(learned))).toEqual(learned)
+    })
+})
+
+describe('the fact check', () => {
+    const answer = (rows: string) => `STEPS:\n1. Fix it.\nFILES:\nFACTS:\n${rows}${tail}`
+    const docsFact = '- zod 4 has z.email() (subagent-docs)'
+    test('a fact whose tool returned in the conversation passes', async () => {
+        expect(
+            await sendBackSteps(cwd, undefined)(answer(docsFact), ['subagent-docs'])
+        ).toBeUndefined()
+    })
+
+    test('a fact whose tool did not return goes back with the measured note', async () => {
+        expect(await sendBackSteps(cwd, undefined)(answer(docsFact), ['read', 'web-search'])).toBe(
+            '[SYSTEM NOTE: No subagent-docs call returned in this conversation, so "zod 4 has z.email()" '
+                + 'has no source. Call subagent-docs first, or drop the fact. '
+                + `Answer again with this layout and nothing else:\n${stepsLayout}]`
+        )
+    })
+
+    test('a fact from a tool that is not a research tool goes back, even when it ran', async () => {
+        expect(
+            await sendBackSteps(cwd, undefined)(answer('- greet is in src (read)'), ['read'])
+        ).toBe(
+            '[SYSTEM NOTE: The fact "greet is in src" names read, which is not one of '
+                + 'subagent, subagent-fetch, subagent-docs, web-search. '
+                + `Answer again with this layout and nothing else:\n${stepsLayout}]`
+        )
+    })
+
+    test('a fact the saved plan holds needs no run, a changed one does', async () => {
+        const kept = [{text: 'zod 4 has z.email()', tool: 'subagent-docs'}]
+        const check = sendBackSteps(cwd, undefined, kept)
+        expect(await check(answer(docsFact), [])).toBeUndefined()
+        expect(await check(answer('- zod 4 has z.url() (subagent-docs)'), [])).toContain(
+            'No subagent-docs call returned'
+        )
+        expect(await check(answer('- zod 4 has z.email() (web-search)'), [])).toContain(
+            'No web-search call returned'
+        )
+    })
+
+    test('a saved fact from any source passes, as the user may have typed it', async () => {
+        const kept = [{text: 'We deploy on Fridays', tool: 'user'}]
+        expect(
+            await sendBackSteps(cwd, undefined, kept)(answer('- We deploy on Fridays (user)'), [])
+        ).toBeUndefined()
+    })
+
+    test('the files are checked before the facts', async () => {
+        const both = `STEPS:\n1. Fix it.\nFILES:\n- src/none.js (existing)\nFACTS:\n${docsFact}${tail}`
+        expect(await sendBackSteps(cwd, undefined)(both, [])).toContain(
+            'src/none.js is marked existing'
         )
     })
 })

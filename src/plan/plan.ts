@@ -19,7 +19,16 @@ import type {AskHost, Decision, Question} from './ask'
 import {goalPrompt, goalTask, parseGoal, sendBackGoal} from './goal'
 import {PlanPanel} from './panel'
 import type {PanelActions, PanelState} from './panel'
-import {editText, misplaced, parseSteps, sendBackSteps, stepsTask, stepsText} from './steps'
+import {researchDefinitions, researchTools} from './research'
+import {
+    editText,
+    misplaced,
+    parseSteps,
+    sendBackSteps,
+    sourcedOnly,
+    stepsTask,
+    stepsText
+} from './steps'
 import type {PlanFile, Steps} from './steps'
 import {diskTools, progress, stamps, statusText, writes} from './track'
 import type {Progress} from './track'
@@ -81,8 +90,9 @@ const checkEdit = async (
 
     if (plan === undefined) return {reason: layoutTitle}
     // Before the disk check: a file made since planning must not refuse a plan left as it was.
-    if (Value.Equal(plan, {steps: saved.steps, files: saved.files, verify: saved.verify}))
-        return 'unchanged'
+    const {steps, files, facts, verify} = saved
+
+    if (Value.Equal(plan, {steps, files, facts, verify})) return 'unchanged'
 
     const wrong = await misplaced(cwd, plan.files, undefined)
     return wrong === undefined ? {plan} : {reason: misplacedTitles[wrong.state](wrong.path)}
@@ -96,6 +106,7 @@ const idle: PlanState = {
     changes: [],
     steps: [],
     files: [],
+    facts: [],
     verify: []
 }
 
@@ -137,6 +148,7 @@ export default function (pi: ExtensionAPI) {
         decisions: state.decisions,
         steps: state.steps,
         files: state.files,
+        facts: state.facts,
         verify: state.verify,
         handed: state.handed,
         progress: tracked,
@@ -251,8 +263,7 @@ export default function (pi: ExtensionAPI) {
         }
     })
 
-    // The tool is in the session from its first turn: a tool change empties the cache, and the
-    // steps turn pays that once.
+    // A changed tool set empties the cache: the questions and the steps turn pay for one each.
     const openSubagent = (
         ctx: ExtensionContext
     ): {session: SubagentSession; knowsGoal: boolean} => {
@@ -268,7 +279,7 @@ export default function (pi: ExtensionAPI) {
             session: subagentSession({
                 ...options,
                 prompt: goalPrompt,
-                customTools: [askTool(askHost(ctx.cwd))],
+                customTools: [askTool(askHost(ctx.cwd)), ...researchDefinitions],
                 waitingTools: [askToolName]
             }),
             knowsGoal: false,
@@ -338,12 +349,12 @@ export default function (pi: ExtensionAPI) {
         const unseen = {request: state.request, goal: state.goal}
         const head = current.knowsGoal ? [] : planHead(unseen, state.decisions)
         const run = start(state.request ?? '', false, change)
-        const check = sendBackSteps(ctx.cwd, run.controller.signal)
+        const check = sendBackSteps(ctx.cwd, run.controller.signal, state.facts)
 
         try {
             // Without the ask tool: refused calls after the questions cost restarts and the model
             // answered a refusal with a GOAL line (PLANNING_MODE.md, sections 15 and 16).
-            const {text: reply} = await current.session.prompt(
+            const {text: reply, ran} = await current.session.prompt(
                 stepsTask(head, state, change),
                 run.controller.signal,
                 onProgress(run),
@@ -351,8 +362,10 @@ export default function (pi: ExtensionAPI) {
                 [askToolName]
             )
             // The send back is skipped once the restarts are spent, so the last reply is unchecked.
-            const plan = parseSteps(reply)
-            const fault = await check(reply)
+            // A fact with no source is dropped there, not the whole plan.
+            const parsed = parseSteps(reply)
+            const plan = parsed && sourcedOnly(parsed, ran, state.facts)
+            const fault = plan && (await check(editText(plan), ran))
 
             if (run.controller.signal.aborted) return
             if (plan === undefined || fault !== undefined) throw new Error(noStepsLine)
@@ -396,7 +409,9 @@ export default function (pi: ExtensionAPI) {
                 task,
                 run.controller.signal,
                 onProgress(run),
-                sendBackGoal
+                sendBackGoal,
+                // The goal turn names the goal; research waits for the questions.
+                researchTools
             )
             const goal = parseGoal(reply)
 

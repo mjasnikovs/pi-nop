@@ -5,7 +5,7 @@ import {Type} from 'typebox'
 
 import {inventedNote, layoutPrompt, verifyAnswer} from '../answer'
 import {fits} from '../budget'
-import {registerSubagentTool, SubagentErrors, SubagentTools} from '../subagent'
+import {subagentTool, SubagentErrors, SubagentTools} from '../subagent'
 import {corpusOf} from './files'
 import type {CorpusFile} from './files'
 import {header} from './header'
@@ -68,88 +68,91 @@ const factsFor = async (
     return registryFacts(located.pkg.manifest.name, located.pkg.manifest.version, cwd, signal)
 }
 
-export default function (pi: ExtensionAPI) {
-    registerSubagentTool(pi, {
-        name: 'subagent-docs',
-        label: 'Subagent Docs',
-        description:
-            'Look up an npm package and return a focused, version-pinned answer from its type '
-            + 'declarations and README, plus the latest published version. USE THIS BEFORE '
-            + 'ANSWERING any question about how to use a JavaScript or TypeScript library, what '
-            + 'it exports, its types, options or config, or which version to install. Do NOT '
-            + 'answer package APIs from memory and do NOT run npm view or read node_modules '
-            + 'yourself. Reads the installed copy when there is one, else downloads the declared '
-            + 'range or the latest release. If the result says the package does not cover the '
-            + 'query, report that; do not fill the gap from memory.',
-        parameters: Type.Object({
-            module: Type.String({
-                description:
-                    'Package name or subpath, as you would import it: "zod", "@scope/name", "hono/client". No version here.'
-            }),
-            query: Type.String({
-                description:
-                    "The user's question, in the user's words. Do not add function names, guesses or extra asks."
-            }),
-            version: Type.Optional(
-                Type.String({
-                    description:
-                        'Exact version to read. The installed copy is used when it matches; otherwise that version is read from npm. Omit to read what is installed, or the declared range or latest when nothing is.'
-                })
-            )
+const docsDefinition = subagentTool({
+    name: 'subagent-docs',
+    label: 'Subagent Docs',
+    description:
+        'Look up an npm package and return a focused, version-pinned answer from its type '
+        + 'declarations and README, plus the latest published version. USE THIS BEFORE '
+        + 'ANSWERING any question about how to use a JavaScript or TypeScript library, what '
+        + 'it exports, its types, options or config, or which version to install. Do NOT '
+        + 'answer package APIs from memory and do NOT run npm view or read node_modules '
+        + 'yourself. Reads the installed copy when there is one, else downloads the declared '
+        + 'range or the latest release. If the result says the package does not cover the '
+        + 'query, report that; do not fill the gap from memory.',
+    parameters: Type.Object({
+        module: Type.String({
+            description:
+                'Package name or subpath, as you would import it: "zod", "@scope/name", "hono/client". No version here.'
         }),
-        title: args => [args?.module, args?.query].filter(part => part !== undefined).join(' '),
-        prepare: async (params, signal, configured) => {
-            const model = configured.model
+        query: Type.String({
+            description:
+                "The user's question, in the user's words. Do not add function names, guesses or extra asks."
+        }),
+        version: Type.Optional(
+            Type.String({
+                description:
+                    'Exact version to read. The installed copy is used when it matches; otherwise that version is read from npm. Omit to read what is installed, or the declared range or latest when nothing is.'
+            })
+        )
+    }),
+    title: args => [args?.module, args?.query].filter(part => part !== undefined).join(' '),
+    prepare: async (params, signal, configured) => {
+        const model = configured.model
 
-            if (model === undefined) throw new Error(SubagentErrors.NoModel)
+        if (model === undefined) throw new Error(SubagentErrors.NoModel)
 
-            const cwd = configured.cwd
-            const name = packageName(params.module)
-            const asked = projectOf(name, cwd)
-            const located = await locate(
-                params.module,
-                cwd,
-                {version: params.version, range: asked.range},
-                signal
-            )
-            const corpus = corpusOf(located)
-            const ask = [
-                `<query>${params.query}</query>`,
-                `<module>${params.module}</module>`,
-                `<package>${spec(located.pkg.manifest)}</package>`,
-                ...(located.entry === undefined ? [] : [`<entry>${located.entry}</entry>`])
-            ]
-            const inline = [...ask, render(corpus.files)].join('\n')
-            const listed = [...ask, renderPaths(corpus.files)].join('\n')
-            const whole = fits(inline, model)
+        const cwd = configured.cwd
+        const name = packageName(params.module)
+        const asked = projectOf(name, cwd)
+        const located = await locate(
+            params.module,
+            cwd,
+            {version: params.version, range: asked.range},
+            signal
+        )
+        const corpus = corpusOf(located)
+        const ask = [
+            `<query>${params.query}</query>`,
+            `<module>${params.module}</module>`,
+            `<package>${spec(located.pkg.manifest)}</package>`,
+            ...(located.entry === undefined ? [] : [`<entry>${located.entry}</entry>`])
+        ]
+        const inline = [...ask, render(corpus.files)].join('\n')
+        const listed = [...ask, renderPaths(corpus.files)].join('\n')
+        const whole = fits(inline, model)
 
-            if (!whole && !fits(listed, model))
-                throw new Error(DocsErrors.TooBig + corpus.files.length)
+        if (!whole && !fits(listed, model)) throw new Error(DocsErrors.TooBig + corpus.files.length)
 
-            const project = projectFor(located, asked, cwd)
-            const facts = await factsFor(located, project, cwd, signal)
-            const lead = header(located, project, facts, corpus) + '\n'
-            const verify = (text: string) => lead + verifyAnswer(text, corpus.files)
-            const sendBack = (text: string) => inventedNote(text, corpus.files, 'files')
+        const project = projectFor(located, asked, cwd)
+        const facts = await factsFor(located, project, cwd, signal)
+        const lead = header(located, project, facts, corpus) + '\n'
+        const verify = (text: string) => lead + verifyAnswer(text, corpus.files)
+        const sendBack = (text: string) => inventedNote(text, corpus.files, 'files')
 
-            if (whole)
-                return {
-                    task: inline,
-                    options: {...configured, prompt: filesPrompt, tools: []},
-                    verify,
-                    sendBack
-                }
+        if (whole)
             return {
-                task: listed,
-                options: {
-                    ...configured,
-                    prompt: toolsPrompt,
-                    tools: configured.tools.filter(tool => tool !== SubagentTools.Read),
-                    customTools: [listedRead(cwd, corpus.files)]
-                },
+                task: inline,
+                options: {...configured, prompt: filesPrompt, tools: []},
                 verify,
                 sendBack
             }
+        return {
+            task: listed,
+            options: {
+                ...configured,
+                prompt: toolsPrompt,
+                tools: configured.tools.filter(tool => tool !== SubagentTools.Read),
+                customTools: [listedRead(cwd, corpus.files)]
+            },
+            verify,
+            sendBack
         }
-    })
+    }
+})
+
+export default function (pi: ExtensionAPI) {
+    pi.registerTool(docsDefinition)
 }
+
+export {docsDefinition}

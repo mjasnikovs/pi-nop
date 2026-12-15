@@ -5,7 +5,7 @@ import {Type} from 'typebox'
 import {inventedNote, layoutPrompt, parseAnswer, verifyAnswer} from '../answer'
 import {fits} from '../budget'
 import {describe} from '../describe'
-import {registerSubagentTool, SubagentErrors, unlessAborted} from '../subagent'
+import {subagentTool, SubagentErrors, unlessAborted} from '../subagent'
 import {digest} from './digest'
 import type {Digest} from './digest'
 import {FetchErrors} from './errors'
@@ -128,51 +128,52 @@ const assertFits = (task: string, model: Model<Api> | undefined, failure?: strin
     throw new Error(FetchErrors.Failed + failure)
 }
 
-export default function (pi: ExtensionAPI) {
-    registerSubagentTool(pi, {
-        name: 'subagent-fetch',
-        label: 'Subagent Fetch',
-        description:
-            'Fetch a web page and hand it to an isolated subagent that extracts ONLY '
-            + 'content answering `query`. Returns the focused answer, never the raw page. '
-            + 'REACH FOR THIS when you need to know how an external library, tool, '
-            + 'framework, or service is CONFIGURED, WIRED, or INTEGRATED: fetch its README '
-            + 'or official documentation page and extract the setup you need, instead of '
-            + 'guessing from memory. Also use it to read any known URL without stuffing '
-            + 'raw content into the main context. If the result says the page does not '
-            + 'cover the query, report that as the answer; do not fill the gap from memory. '
-            + 'A failed fetch is final: do not retry the same URL, and do not guess what '
-            + 'the page or server would have said.',
-        parameters: Type.Object({
-            url: Type.String({
-                description:
-                    'URL to fetch. Must be http or https. Use the host exactly as given. '
-                    + 'Do not add or drop www. A user:password@ prefix is fine: it is sent '
-                    + 'as basic auth and never shown.'
-            }),
-            query: Type.String({description: 'What to extract from the page.'})
+const fetchDefinition = subagentTool({
+    name: 'subagent-fetch',
+    label: 'Subagent Fetch',
+    description:
+        'Fetch a web page and hand it to an isolated subagent that extracts ONLY '
+        + 'content answering `query`. Returns the focused answer, never the raw page. '
+        + 'REACH FOR THIS when you need to know how an external library, tool, '
+        + 'framework, or service is CONFIGURED, WIRED, or INTEGRATED: fetch its README '
+        + 'or official documentation page and extract the setup you need, instead of '
+        + 'guessing from memory. Also use it to read any known URL without stuffing '
+        + 'raw content into the main context. If the result says the page does not '
+        + 'cover the query, report that as the answer; do not fill the gap from memory. '
+        + 'A failed fetch is final: do not retry the same URL, and do not guess what '
+        + 'the page or server would have said.',
+    parameters: Type.Object({
+        url: Type.String({
+            description:
+                'URL to fetch. Must be http or https. Use the host exactly as given. '
+                + 'Do not add or drop www. A user:password@ prefix is fine: it is sent '
+                + 'as basic auth and never shown.'
         }),
-        // Pi renders while the call is still streaming, so either field may be missing.
-        title: args => [args?.query, args?.url].filter(part => part !== undefined).join(' '),
-        prepare: async (params, signal, configured) => {
-            const options = {...configured, prompt: pagePrompt, tools: []}
-            const page = await loadPage(params.url, signal)
-            const failure = page.failure
+        query: Type.String({description: 'What to extract from the page.'})
+    }),
+    // Pi renders while the call is still streaming, so either field may be missing.
+    title: args => [args?.query, args?.url].filter(part => part !== undefined).join(' '),
+    prepare: async (params, signal, configured) => {
+        const options = {...configured, prompt: pagePrompt, tools: []}
+        const page = await loadPage(params.url, signal)
+        const failure = page.failure
 
-            if (failure !== undefined && page.text === '')
-                throw new Error(FetchErrors.Failed + failure)
+        if (failure !== undefined && page.text === '') throw new Error(FetchErrors.Failed + failure)
 
-            const task = buildTask(params.query, page.url, page.text, failure)
-            assertFits(task, options.model, failure)
-            const sources = [{text: page.text, wholeLines: false}, ...(page.sources ?? [])]
-            const verify = (text: string) => verifyAnswer(text, sources)
-            const sendBack = (text: string) => inventedNote(text, sources, 'page')
+        const task = buildTask(params.query, page.url, page.text, failure)
+        assertFits(task, options.model, failure)
+        const sources = [{text: page.text, wholeLines: false}, ...(page.sources ?? [])]
+        const verify = (text: string) => verifyAnswer(text, sources)
+        const sendBack = (text: string) => inventedNote(text, sources, 'page')
 
-            // An error page is raised as is, so nothing is sent back for it.
-            if (failure === undefined) return {task, options, verify, sendBack}
-            return {task, options, verify, failure: text => describeFailure(failure, text)}
-        }
-    })
+        // An error page is raised as is, so nothing is sent back for it.
+        if (failure === undefined) return {task, options, verify, sendBack}
+        return {task, options, verify, failure: text => describeFailure(failure, text)}
+    }
+})
+
+export default function (pi: ExtensionAPI) {
+    pi.registerTool(fetchDefinition)
 }
 
-export {buildTask, pagePrompt, parseTarget, status}
+export {buildTask, fetchDefinition, pagePrompt, parseTarget, status}

@@ -59,6 +59,11 @@ reopens the current plan. `/plan` with text starts a new one and drops the curre
    "Edit plan" to change it by hand.
 4. Hand over. "Send to main context" sends the plan to the main agent.
 
+In the questions and steps it can look things up with `subagent`, `subagent-fetch`,
+`subagent-docs` and `web-search`. What it learned goes in a `FACTS` part, each fact with the tool
+it came from. A fact is sent back unless that tool returned in the planning. A step that needs a
+pi-nop tool ends with its name, like `(subagent-docs)`. The main agent sees both in the plan.
+
 After hand over the footer shows `plan: files 3/4 · outside 1`. That's 3 of 4 plan files written,
 and 1 file written outside the plan. Run `/plan` again to see which steps are done.
 

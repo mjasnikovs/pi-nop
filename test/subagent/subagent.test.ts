@@ -146,8 +146,8 @@ afterAll(() => {
 })
 
 const {
-    registerSubagentTool,
     runSubagent,
+    subagentTool,
     subagentSession,
     SubagentTools,
     default: register
@@ -182,9 +182,30 @@ const expectedDetails = {
     restarts: 0
 }
 describe('runSubagent', () => {
+    test('the check and the result get the tools that returned, errors and empty searches left out', async () => {
+        const result = (name: string, isError: boolean, details?: object) => ({
+            role: 'toolResult',
+            toolName: name,
+            isError,
+            details
+        })
+        session.messages = [
+            {role: 'user'},
+            result('subagent-docs', false),
+            result('web-search', true),
+            result('web-search', false, {engine: 'brave', results: 0}),
+            result('read', false),
+            assistant()
+        ] as never
+        const check = mock((_answer: string, _ran: string[]) => undefined)
+        const answered = await runSubagent('task', undefined, noProgress, sessionOptions, check)
+        expect(check.mock.calls).toEqual([['hello', ['subagent-docs', 'read']]])
+        expect(answered.ran).toEqual(['subagent-docs', 'read'])
+    })
+
     test('returns text and details on a clean stop', async () => {
         const result = await runSubagent('task', undefined, noProgress, sessionOptions)
-        expect(result).toEqual({text: 'hello', details: expectedDetails})
+        expect(result).toEqual({text: 'hello', details: expectedDetails, ran: []})
         expect(session.prompt).toHaveBeenCalledTimes(1)
         expect(session.prompt).toHaveBeenCalledWith('task', {expandPromptTemplates: false})
         expect(session.abort).not.toHaveBeenCalled()
@@ -880,7 +901,9 @@ describe('guards', () => {
 
 describe('send back', () => {
     const note = '[NOTE]'
-    const wantsGoal = mock((answer: string) => (answer.startsWith('GOAL:') ? undefined : note))
+    const wantsGoal = mock((answer: string, _ran: string[]) =>
+        answer.startsWith('GOAL:') ? undefined : note
+    )
     const says = (text: string) => assistant({content: [{type: 'text', text}]})
     const thinksOnly = () => assistant({content: [{type: 'thinking', thinking: 'hm'}]})
     const loopCall = {type: 'tool_execution_start', toolCallId: 'c', toolName: 'ls', args: {}}
@@ -923,7 +946,10 @@ describe('send back', () => {
         expect(result.details.restarts).toBe(1)
         expect(result.details.task).toBe('task')
         expect(session.prompt.mock.calls.map(call => call[0])).toEqual(['task', note])
-        expect(wantsGoal.mock.calls).toEqual([['a list'], ['GOAL: x']])
+        expect(wantsGoal.mock.calls).toEqual([
+            ['a list', []],
+            ['GOAL: x', []]
+        ])
         expect(session.sessionManager.branch).not.toHaveBeenCalled()
         expect(session.agent.state.messages).toHaveLength(3)
         expect(updates.map(update => update.type)).toEqual([
@@ -953,14 +979,14 @@ describe('send back', () => {
             ]
         })
         answers(split)
-        const judged = mock((_answer: string) => undefined)
+        const judged = mock((_answer: string, _ran: string[]) => undefined)
         const result = await subagentSession(sessionOptions).prompt(
             'task',
             undefined,
             noProgress,
             judged
         )
-        expect(judged.mock.calls).toEqual([[result.text]])
+        expect(judged.mock.calls).toEqual([[result.text, []]])
     })
 
     test('runSubagent sends a rejected answer back through the check it is given', async () => {
@@ -974,7 +1000,7 @@ describe('send back', () => {
         answers(thinksOnly(), says('GOAL: x'))
 
         expect((await run()).text).toBe('GOAL: x')
-        expect(wantsGoal.mock.calls[0]).toEqual([''])
+        expect(wantsGoal.mock.calls[0]).toEqual(['', []])
     })
 
     test('once the restarts are spent the last answer comes back as it is', async () => {
@@ -1023,7 +1049,7 @@ describe('send back', () => {
         const sent = session.prompt.mock.calls.map(call => call[0] as string)
         expect(sent[1]).toStartWith('[SYSTEM NOTE: Your previous attempt wrote a tool call')
         expect(sent[1]).toEndWith('\n\ntask')
-        expect(wantsGoal.mock.calls).toEqual([['GOAL: x']])
+        expect(wantsGoal.mock.calls).toEqual([['GOAL: x', []]])
     })
 
     test('with restarts at 0 nothing is sent back', async () => {
@@ -1284,8 +1310,7 @@ describe('extension', () => {
     })
 
     const named = (name: 'subagent' | 'subagent-fetch'): SubagentTool => {
-        registerTool.mockClear()
-        registerSubagentTool(pi, {
+        return subagentTool({
             name,
             label: 'Named',
             description: 'd',
@@ -1293,8 +1318,7 @@ describe('extension', () => {
             title: () => undefined,
             prepare: (params, _signal, options) =>
                 Promise.resolve({task: (params as {task: string}).task, options})
-        })
-        return registerTool.mock.calls[0][0] as SubagentTool
+        }) as unknown as SubagentTool
     }
     test('each tool reads only its own config entry', async () => {
         saveConfig({'subagent-fetch': {model: 'acme/fast', thinkingLevel: 'low'}})
@@ -1325,8 +1349,7 @@ describe('extension', () => {
     })
 
     const verifying = (verify: (text: string) => string): SubagentTool => {
-        registerTool.mockClear()
-        registerSubagentTool(pi, {
+        return subagentTool({
             name: 'subagent',
             label: 'Checked',
             description: 'd',
@@ -1334,8 +1357,7 @@ describe('extension', () => {
             title: () => undefined,
             prepare: (params, _signal, options) =>
                 Promise.resolve({task: (params as {task: string}).task, options, verify})
-        })
-        return registerTool.mock.calls[0][0] as SubagentTool
+        }) as unknown as SubagentTool
     }
     test('returns what verify makes of the answer', async () => {
         const tool = verifying(text => text.toUpperCase())

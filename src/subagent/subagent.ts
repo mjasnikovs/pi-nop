@@ -70,10 +70,12 @@ type SubagentTask = string | (() => string)
 type SubagentResult = {
     text: string
     details: SubagentDetails
+    /** The tools whose results the answer's conversation holds, errors left out. */
+    ran: string[]
 }
 
 /** The note sent back for an answer the caller cannot use. Undefined accepts the answer. */
-type SendBack = (answer: string) => string | undefined | Promise<string | undefined>
+type SendBack = (answer: string, ran: string[]) => string | undefined | Promise<string | undefined>
 
 type SubagentSession = {
     /** `without` names tools the model does not get for this prompt. */
@@ -254,9 +256,25 @@ const runAttempt = async (
     }
 }
 
+// A search that found nothing taught nothing.
+const found = (details: unknown): boolean =>
+    (details as {results?: unknown} | undefined)?.results !== 0
+
+// A rewound attempt's results are gone from the conversation, so they do not count.
+const ranTools = (session: AgentSession): string[] =>
+    session.messages.flatMap(message =>
+        message.role === 'toolResult' && !message.isError && found(message.details) ?
+            [message.toolName]
+        :   []
+    )
+
 // A failed or cut-off run is reported as that, not sent back.
-const rejection = (last: AssistantMessage, sendBack: SendBack | undefined): ReturnType<SendBack> =>
-    last.stopReason === 'stop' ? sendBack?.(turnText(last)) : undefined
+const rejection = (
+    session: AgentSession,
+    last: AssistantMessage,
+    sendBack: SendBack | undefined
+): ReturnType<SendBack> =>
+    last.stopReason === 'stop' ? sendBack?.(turnText(last), ranTools(session)) : undefined
 
 const answerText = (last: AssistantMessage): string => {
     const {stopReason, errorMessage} = last
@@ -355,7 +373,7 @@ const subagentSession = (options: SubagentOptions): SubagentSession => {
 
                     const sent =
                         restarts < settings.restarts ?
-                            await rejection(watch.last, sendBack)
+                            await rejection(current, watch.last, sendBack)
                         :   undefined
 
                     if (disposed) throw new Error(SubagentErrors.Disposed)
@@ -372,6 +390,7 @@ const subagentSession = (options: SubagentOptions): SubagentSession => {
                     const answer = answerText(watch.last)
                     return {
                         text: answer,
+                        ran: ranTools(current),
                         details: buildDetails(
                             current.getSessionStats(),
                             text,
@@ -463,74 +482,78 @@ type SubagentToolSpec<T extends TObject> = {
     prepare: SubagentPrepare<T>
 }
 
-const registerSubagentTool = <T extends TObject>(pi: ExtensionAPI, spec: SubagentToolSpec<T>) => {
-    pi.registerTool<T, SubagentDetails | undefined>({
-        name: spec.name,
-        label: spec.label,
-        description: spec.description,
-        parameters: spec.parameters,
-        async execute(_toolCallId, params, signal, onUpdate, ctx) {
-            const {task, options, failure, verify, sendBack} = await spec.prepare(
-                params,
-                signal,
-                configuredOptions(ctx, spec.name)
-            )
-            const {text, details} = await runSubagent(
-                task,
-                signal,
-                toolProgress(onUpdate),
-                options,
-                sendBack
-            )
+// A definition, not a registration: the /plan subagent gets the same tools as the main agent.
+const subagentTool = <T extends TObject>(
+    spec: SubagentToolSpec<T>
+): ToolDefinition<T, SubagentDetails | undefined> => ({
+    name: spec.name,
+    label: spec.label,
+    description: spec.description,
+    parameters: spec.parameters,
+    async execute(_toolCallId, params, signal, onUpdate, ctx) {
+        const {task, options, failure, verify, sendBack} = await spec.prepare(
+            params,
+            signal,
+            configuredOptions(ctx, spec.name)
+        )
+        const {text, details} = await runSubagent(
+            task,
+            signal,
+            toolProgress(onUpdate),
+            options,
+            sendBack
+        )
 
-            if (failure !== undefined) throw new Error(failure(text))
-            return {
-                content: [{type: 'text', text: verify === undefined ? text : verify(text)}],
-                details: {...details, task: spec.title(params) ?? task}
-            }
-        },
-        renderCall: (args, theme, ctx) => renderCall(spec.name, spec.title(args), theme, ctx),
-        renderResult: (result, options, theme, ctx) =>
-            renderResult(spec.name, spec.title(ctx.args), result, options, theme, ctx)
-    })
-}
+        if (failure !== undefined) throw new Error(failure(text))
+        return {
+            content: [{type: 'text', text: verify === undefined ? text : verify(text)}],
+            details: {...details, task: spec.title(params) ?? task}
+        }
+    },
+    renderCall: (args, theme, ctx) => renderCall(spec.name, spec.title(args), theme, ctx),
+    renderResult: (result, options, theme, ctx) =>
+        renderResult(spec.name, spec.title(ctx.args), result, options, theme, ctx)
+})
+
+const subagentDefinition = subagentTool({
+    name: 'subagent',
+    label: 'Subagent',
+    description:
+        'Dispatch an isolated read-only subagent to investigate and return its CONCLUSION — '
+        + 'not the raw evidence. USE THIS FIRST, instead of running your own '
+        + 'ls/grep/find/read, whenever a question spans MULTIPLE files or means '
+        + 'searching/scanning code you have not already located. Doing it yourself '
+        + 'floods your context with raw file output; the subagent reads in isolation '
+        + 'and returns only the answer. You can dispatch several in one turn for '
+        + 'independent questions.\n'
+        + '\n'
+        + 'Good fits:\n'
+        + '- "Where/how is X handled in this repo?" across unfamiliar code\n'
+        + '- Audits and pattern scans across many files ("every place we log PII")\n'
+        + '- Tracing a flow across layers (router → service → database)\n'
+        + '- Summarising long test output, logs, or shell output you do not need verbatim\n'
+        + '\n'
+        + 'Skip when:\n'
+        + '- You already know the exact file — call `read` directly\n'
+        + '- The task needs writes/edits (subagent is read-only)',
+    parameters: Type.Object({
+        task: Type.String({description: 'Task for the subagent to perform.'})
+    }),
+    title: args => args?.task,
+    prepare: (params, _signal, options) => Promise.resolve({task: params.task, options})
+})
 
 export default function (pi: ExtensionAPI) {
-    registerSubagentTool(pi, {
-        name: 'subagent',
-        label: 'Subagent',
-        description:
-            'Dispatch an isolated read-only subagent to investigate and return its CONCLUSION — '
-            + 'not the raw evidence. USE THIS FIRST, instead of running your own '
-            + 'ls/grep/find/read, whenever a question spans MULTIPLE files or means '
-            + 'searching/scanning code you have not already located. Doing it yourself '
-            + 'floods your context with raw file output; the subagent reads in isolation '
-            + 'and returns only the answer. You can dispatch several in one turn for '
-            + 'independent questions.\n'
-            + '\n'
-            + 'Good fits:\n'
-            + '- "Where/how is X handled in this repo?" across unfamiliar code\n'
-            + '- Audits and pattern scans across many files ("every place we log PII")\n'
-            + '- Tracing a flow across layers (router → service → database)\n'
-            + '- Summarising long test output, logs, or shell output you do not need verbatim\n'
-            + '\n'
-            + 'Skip when:\n'
-            + '- You already know the exact file — call `read` directly\n'
-            + '- The task needs writes/edits (subagent is read-only)',
-        parameters: Type.Object({
-            task: Type.String({description: 'Task for the subagent to perform.'})
-        }),
-        title: args => args?.task,
-        prepare: (params, _signal, options) => Promise.resolve({task: params.task, options})
-    })
+    pi.registerTool(subagentDefinition)
 }
 
 export {
     configuredOptions,
-    registerSubagentTool,
+    subagentDefinition,
     runSubagent,
     SubagentErrors,
     subagentSession,
+    subagentTool,
     SubagentTools,
     unlessAborted
 }
