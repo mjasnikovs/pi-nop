@@ -228,6 +228,13 @@ describe('collect', () => {
         expect((await review(cwd)).label).toContain('the last commit')
     })
 
+    test('a moved image alone is a change', async () => {
+        const {cwd, git} = repo({'a.png': new Uint8Array([1, 0, 2])})
+        git('mv', 'a.png', 'b.png')
+
+        expect((await collect(exec, cwd, {})).files).toMatchObject([{path: 'b.png', old: 'a.png'}])
+    })
+
     test('a rename alone is a change', async () => {
         const {cwd, git} = repo({'a.js': 'x\n'}, {'b.js': 'x\n'})
         git('mv', 'a.js', 'c.js')

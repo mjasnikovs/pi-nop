@@ -156,6 +156,16 @@ describe('locate', () => {
         expect(await find()).toBeUndefined()
     })
 
+    test('a deleted line of a moved file is found by its old path, with another file there', async () => {
+        const {cwd, git, write} = repo({'a.js': 'one()\ntwo()\nthree()\nfour()\n'})
+        git('mv', 'a.js', 'c.js')
+        write({'a.js': 'other()\n', 'c.js': 'one()\nthree()\nfour()\n'})
+        const change = await collect(exec, cwd, {})
+        expect(
+            await locate(change, sourceOf(change.root), {path: 'a.js', line: 2, quote: 'two()'})
+        ).toMatchObject({line: 2, deleted: true, changed: true})
+    })
+
     test('the head row of a moved file stands for its first line', async () => {
         const {cwd, git, write} = repo({'a.js': '{\none()\n}\n'})
         git('mv', 'a.js', 'c.js')
