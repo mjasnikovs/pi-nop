@@ -11,6 +11,7 @@ import type {
 import type {SendBack, SubagentTask, SubagentUpdate} from '../../src/subagent/subagent'
 import {acceptRules, AskErrors, handOverMessage} from '../../src/plan/ask'
 import {goalPrompt, sendBackGoal} from '../../src/plan/goal'
+import {handedReview, reviewRules, reviewText} from '../../src/plan/review'
 import {layoutNote, stepsRules} from '../../src/plan/steps'
 import type {PlanState} from '../../src/plan/plan'
 import type {Steps} from '../../src/plan/steps'
@@ -105,7 +106,11 @@ const handlers = new Map<string, Handler>()
 const commands = new Map<string, Command>()
 const appendEntry = mock((_type: string, _data: unknown) => undefined)
 const sendUserMessage = mock((_text: string, _options?: {deliverAs: string}) => undefined)
+// No git unless a test says so.
+const noGit = {stdout: '', stderr: '', code: 128, killed: false}
+const exec = mock((_command: string, _args: string[], _options?: unknown) => Promise.resolve(noGit))
 const pi = {
+    exec,
     on: (name: string, handler: Handler) => handlers.set(name, handler),
     registerCommand: (name: string, command: Command) => commands.set(name, command),
     appendEntry,
@@ -176,6 +181,7 @@ const planned = {
     verify: ['npm test']
 }
 const idleEntry = {
+    review: reviewRules,
     accepted: false,
     decisions: [],
     asked: false,
@@ -184,6 +190,7 @@ const idleEntry = {
     ...noSteps
 }
 const goalEntry = {
+    review: reviewRules,
     request: 'fix',
     goal: 'Fix the typo.',
     decisions: [],
@@ -859,7 +866,13 @@ describe('/plan', () => {
         const decisions = [{question: 'Which greeting?', answer: 'Hey there'}]
         expect(said).toEqual(['Answer: Hey there'])
         expect(sendUserMessage).toHaveBeenCalledWith(
-            handOverMessage('Fix the typo.', decisions, stepsReply, []),
+            handOverMessage(
+                'Fix the typo.',
+                decisions,
+                stepsReply,
+                [],
+                handedReview(reviewRules, undefined)
+            ),
             {deliverAs: 'followUp'}
         )
         expect(lastEntry()).toMatchObject({decisions, handed: true})
@@ -1361,7 +1374,8 @@ describe('/plan', () => {
                 [
                     'Fix the typo.',
                     stepsReply,
-                    'Change asked by the user: no README\nChange asked by the user: keep the test short'
+                    'Change asked by the user: no README\nChange asked by the user: keep the test short',
+                    handedReview(reviewRules, undefined)
                 ].join('\n\n')
             )
         })
@@ -1421,7 +1435,9 @@ describe('/plan', () => {
             panel?.handleInput(enter)
             await untilSent()
 
-            expect(sendUserMessage.mock.calls[0]?.[0]).toBe(`Fix the typo.\n\n${stepsReply}`)
+            expect(sendUserMessage.mock.calls[0]?.[0]).toBe(
+                ['Fix the typo.', stepsReply, handedReview(reviewRules, undefined)].join('\n\n')
+            )
         })
 
         test('reopening shows the saved steps and takes a change', async () => {
@@ -1478,6 +1494,7 @@ describe('/plan', () => {
                 'VERIFY:',
                 '- npm test'
             ].join('\n')
+            const withReview = (text: string): string => `${text}\n${reviewText(reviewRules)}`
             const broken = 'STEPS:\nFix greet.\nFILES:\nVERIFY:'
             const shownAgain = () => until(() => setHidden.mock.calls.length === 2)
 
@@ -1490,7 +1507,7 @@ describe('/plan', () => {
                 pick(1)
                 await shownAgain()
 
-                expect(editor.mock.calls).toEqual([[editTitle, stepsReply]])
+                expect(editor.mock.calls).toEqual([[editTitle, withReview(stepsReply)]])
                 expect(setHidden.mock.calls).toEqual([[true], [false]])
                 expect(dispose).toHaveBeenCalledTimes(1)
                 expect(lastEntry()).toMatchObject({
@@ -1508,7 +1525,7 @@ describe('/plan', () => {
                 edits(undefined)
                 pick(1)
                 await shownAgain()
-                edits(stepsReply)
+                edits(withReview(stepsReply))
                 pick(0)
                 await until(() => setHidden.mock.calls.length === 4)
 
@@ -1530,7 +1547,7 @@ describe('/plan', () => {
                 ['facts', factsReply, {facts: [zodFact]}]
             ])('an edit of the %s alone is saved', async (_part, text, changed) => {
                 await saved(planned)
-                edits(text)
+                edits(withReview(text))
                 pick(1)
                 await shownAgain()
 
@@ -1605,7 +1622,11 @@ describe('/plan', () => {
             test('steps left as they were are not saved, and the disk is not asked', async () => {
                 const gone = {...planned, files: [{path: 'gone.js', state: 'existing'}]}
                 await saved(gone)
-                edits('STEPS:\n\n3. Fix greet.\nFILES:\n- gone.js (existing)\nVERIFY:\n- npm test')
+                edits(
+                    withReview(
+                        'STEPS:\n\n3. Fix greet.\nFILES:\n- gone.js (existing)\nVERIFY:\n- npm test'
+                    )
+                )
                 pick(1)
                 await shownAgain()
 
@@ -1739,9 +1760,10 @@ describe('/plan', () => {
             await until(() => setStatus.mock.calls.length > 0)
 
             expect(closed).toBe(true)
-            expect(sendUserMessage).toHaveBeenCalledWith(`Fix the typo.\n\n${stepsReply}`, {
-                deliverAs: 'followUp'
-            })
+            expect(sendUserMessage).toHaveBeenCalledWith(
+                ['Fix the typo.', stepsReply, handedReview(reviewRules, undefined)].join('\n\n'),
+                {deliverAs: 'followUp'}
+            )
             expect(lastEntry()).toEqual({
                 ...goalEntry,
                 accepted: true,
@@ -1778,6 +1800,27 @@ describe('/plan', () => {
             expect(setStatus).not.toHaveBeenCalled()
         })
 
+        test('a context that throws after a reload ends the hand over with no crash', async () => {
+            await withSteps()
+            appendEntry.mockImplementationOnce(() => {
+                throw new Error('stale')
+            })
+            const readable = Object.getOwnPropertyDescriptor(ctx, 'cwd') ?? {}
+            panel?.handleInput(enter)
+            Object.defineProperty(ctx, 'cwd', {
+                configurable: true,
+                get: () => {
+                    throw new Error('stale')
+                }
+            })
+            await stamps(cwd, planned as Steps)
+            await settle()
+            Object.defineProperty(ctx, 'cwd', readable)
+
+            expect(closed).toBe(true)
+            expect(sendUserMessage).not.toHaveBeenCalled()
+        })
+
         test('a plan saved before the VERIFY part hands over with none', async () => {
             const {verify: _verify, ...old} = {...goalEntry, ...planned}
             entries.push({
@@ -1794,10 +1837,138 @@ describe('/plan', () => {
             await untilSent()
 
             expect(sendUserMessage).toHaveBeenCalledWith(
-                'Fix the typo.\n\nSTEPS:\n1. Fix greet.\nFILES:\n- src/greet.js (existing)',
+                [
+                    'Fix the typo.',
+                    'STEPS:\n1. Fix greet.\nFILES:\n- src/greet.js (existing)',
+                    handedReview(reviewRules, undefined)
+                ].join('\n\n'),
                 {deliverAs: 'followUp'}
             )
             expect(lastEntry()).toMatchObject({handed: true, verify: []})
+        })
+    })
+
+    describe('review', () => {
+        const edits = async (change: (text: string) => string) => {
+            editor.mockImplementationOnce((_title, text) => Promise.resolve(change(text ?? '')))
+            const shown = setHidden.mock.calls.length
+            pick(1)
+            await until(() => setHidden.mock.calls.length === shown + 2)
+            panel?.handleInput('\x1b[A')
+        }
+
+        const deleted = (text: string): string => text.slice(0, text.indexOf('\nREVIEW:'))
+
+        const open = async (data: object) => {
+            entries.push({type: 'custom', customType: 'plan-mode', data})
+            handlers.get('session_start')?.({}, ctx)
+            await commands.get('plan')?.handler('', ctx)
+        }
+
+        const ready = {...goalEntry, accepted: true, asked: true, ...planned}
+
+        const sent = async () => {
+            panel?.handleInput(enter)
+            await untilSent()
+            return sendUserMessage.mock.calls[0]?.[0] ?? ''
+        }
+        test('a plan handed before there was a review part shows none', async () => {
+            const {review: _review, ...old} = ready
+            await open({...old, handed: true})
+
+            expect(panel?.render(80).join('\n')).not.toContain('REVIEW')
+        })
+
+        test('the handed part names the commit the work starts from, and it is saved', async () => {
+            exec.mockImplementation((_command, args) =>
+                Promise.resolve({
+                    ...noGit,
+                    code: 0,
+                    stdout: args.includes('HEAD^{commit}') ? 'abc123\n' : '/repo\n'
+                })
+            )
+            await open(ready)
+            const message = await sent()
+            exec.mockImplementation(() => Promise.resolve(noGit))
+
+            expect(message).toEndWith(handedReview(reviewRules, 'abc123'))
+            expect(message).toContain('since abc123')
+            expect(lastEntry()).toMatchObject({start: 'abc123', handed: true})
+        })
+
+        test('with no git it names the changed files', async () => {
+            await open(ready)
+
+            expect(await sent()).toContain('files, every file you changed')
+        })
+
+        test('the panel shows it, and the planner never sees it', async () => {
+            await open(ready)
+
+            expect(screen()).toContain('REVIEW')
+            type('no test')
+            panel?.handleInput(enter)
+            await until(() => prompt.mock.calls.length === 1)
+
+            expect(taskOf(-1)).not.toContain('subagent-review')
+        })
+
+        test('a plan saved before the part gets it', async () => {
+            const {review: _review, ...old} = ready
+            await open(old)
+
+            expect(await sent()).toContain('REVIEW:')
+        })
+
+        test('deleted in an edit, it is not handed over or shown', async () => {
+            await open(ready)
+            await edits(deleted)
+
+            expect(lastEntry()).toMatchObject({review: ''})
+            expect(screen()).not.toContain('REVIEW')
+            expect(await sent()).toBe(`Fix the typo.\n\n${stepsReply}`)
+        })
+
+        test('deleted, it stays deleted through a later edit, a typed change and a new goal', async () => {
+            await open({...ready, review: ''})
+            await edits(text => text.replace('Fix greet.', 'Fix greet now.'))
+
+            expect(lastEntry()).toMatchObject({steps: ['Fix greet now.'], review: ''})
+            type('no test')
+            panel?.handleInput(enter)
+            await until(() => (lastEntry() as PlanState).changes.length === 1)
+
+            expect(lastEntry()).toMatchObject({review: ''})
+            pick(2)
+
+            expect(lastEntry()).toMatchObject({steps: [], review: ''})
+            type('say hi')
+            panel?.handleInput(enter)
+            await settle()
+
+            expect(lastEntry()).toMatchObject({goal: 'Fix the typo.', review: ''})
+        })
+
+        test('a new request gets it back', async () => {
+            await open({...ready, review: ''})
+            await commands.get('plan')?.handler('fix', ctx)
+            await settle()
+
+            expect(lastEntry()).toMatchObject({review: reviewRules})
+        })
+
+        test('changed by the user, it is handed over as they wrote it', async () => {
+            await open(ready)
+            await edits(text => `${deleted(text)}\nREVIEW:\nReview <what changed> once.`)
+
+            expect(await sent()).toEndWith('REVIEW:\nReview files, every file you changed once.')
+        })
+
+        test('a goal with no steps has no plan to review', async () => {
+            await open(goalEntry)
+            panel?.handleInput(down)
+
+            expect(await sent()).toBe('Fix the typo.')
         })
     })
 

@@ -31,6 +31,7 @@ type PanelState = Steps & {
     asked: boolean
     decisions: Decision[]
     handed: boolean
+    review: string
     progress?: Progress
     question?: Question
     running: boolean
@@ -203,7 +204,7 @@ const body = (theme: Theme, state: PanelState, width: number, compact: Compact):
     ]
 }
 
-type Planned = Steps & {progress?: Progress}
+type Planned = Steps & {progress?: Progress; review: string}
 
 const stepMarks = (theme: Theme): Record<StepMark, string> => ({
     done: theme.fg('success', '✓ '),
@@ -293,19 +294,30 @@ const verifyRows = (theme: Theme, verify: string[], width: number): string[] =>
         verify.flatMap(command => wrapTextWithAnsi(`- ${shown(command)}`, width))
     )
 
+// One row: the text is the same in every plan unless the user edits it.
+const reviewRow = (theme: Theme, review: string, width: number): string[] =>
+    titled(
+        theme,
+        'REVIEW',
+        review === '' ? [] : [truncateToWidth(oneLine(shown(review)), width, '…')]
+    )
+
 const planned = (theme: Theme, plan: Planned, width: number, compact: Compact): string[] => {
     if (plan.steps.length === 0) return []
 
     // No stage cuts the commands: the main agent runs them, so the user sees them whole first.
-    const verify = verifyRows(theme, plan.verify, width)
+    const uncut = [
+        ...verifyRows(theme, plan.verify, width),
+        ...reviewRow(theme, plan.review, width)
+    ]
 
-    if (compact.stepCount) return [stepCount(plan), ...fileCount(plan), ...verify]
+    if (compact.stepCount) return [stepCount(plan), ...fileCount(plan), ...uncut]
     return [
         '',
         theme.fg('accent', theme.bold('STEPS')),
         ...stepRows(theme, plan, width, compact.steps),
         ...fileRows(theme, plan, width, compact.files),
-        ...verify
+        ...uncut
     ]
 }
 
@@ -376,6 +388,7 @@ class PlanPanel implements Focusable {
         files: [],
         facts: [],
         verify: [],
+        review: '',
         running: false,
         status: ''
     }

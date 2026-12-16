@@ -473,47 +473,77 @@ type SubagentPrepare<T extends TObject> = (
     sendBack?: SendBack
 }>
 
-type SubagentToolSpec<T extends TObject> = {
-    name: NopTool
+type SubagentToolShape<T extends TObject> = {
     label: string
     description: string
     parameters: T
     title: (args: Static<T> | undefined) => string | undefined
+}
+
+type SubagentToolSpec<T extends TObject> = SubagentToolShape<T> & {
+    name: NopTool
     prepare: SubagentPrepare<T>
 }
 
-// A definition, not a registration: the /plan subagent gets the same tools as the main agent.
-const subagentTool = <T extends TObject>(
-    spec: SubagentToolSpec<T>
+type SubagentRun<T extends TObject, D> = (
+    params: Static<T>,
+    signal: AbortSignal | undefined,
+    onUpdate: SubagentUpdate,
+    options: SubagentOptions,
+    ctx: ExtensionContext
+) => Promise<{text: string; details: D}>
+
+/** A tool that runs several subagents its own way. `config` is the config row it reads. */
+type SubagentsToolSpec<T extends TObject, D> = SubagentToolShape<T> & {
+    name: string
+    config: NopTool
+    run: SubagentRun<T, D>
+}
+
+const subagentsTool = <T extends TObject, D extends SubagentDetails>(
+    spec: SubagentsToolSpec<T, D>
 ): ToolDefinition<T, SubagentDetails | undefined> => ({
     name: spec.name,
     label: spec.label,
     description: spec.description,
     parameters: spec.parameters,
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
-        const {task, options, failure, verify, sendBack} = await spec.prepare(
+        const {text, details} = await spec.run(
             params,
             signal,
-            configuredOptions(ctx, spec.name)
-        )
-        const {text, details} = await runSubagent(
-            task,
-            signal,
             toolProgress(onUpdate),
-            options,
-            sendBack
+            configuredOptions(ctx, spec.config),
+            ctx
         )
-
-        if (failure !== undefined) throw new Error(failure(text))
         return {
-            content: [{type: 'text', text: verify === undefined ? text : verify(text)}],
-            details: {...details, task: spec.title(params) ?? task}
+            content: [{type: 'text', text}],
+            details: {...details, task: spec.title(params) ?? details.task}
         }
     },
     renderCall: (args, theme, ctx) => renderCall(spec.name, spec.title(args), theme, ctx),
     renderResult: (result, options, theme, ctx) =>
         renderResult(spec.name, spec.title(ctx.args), result, options, theme, ctx)
 })
+
+// A definition, not a registration: the /plan subagent gets the same tools as the main agent.
+const subagentTool = <T extends TObject>(
+    spec: SubagentToolSpec<T>
+): ToolDefinition<T, SubagentDetails | undefined> =>
+    subagentsTool({
+        ...spec,
+        config: spec.name,
+        run: async (params, signal, onUpdate, configured) => {
+            const {task, options, failure, verify, sendBack} = await spec.prepare(
+                params,
+                signal,
+                configured
+            )
+            const {text, details} = await runSubagent(task, signal, onUpdate, options, sendBack)
+
+            if (failure !== undefined) throw new Error(failure(text))
+            return {text: verify === undefined ? text : verify(text), details}
+        }
+    })
 
 const subagentDefinition = subagentTool({
     name: 'subagent',
@@ -553,6 +583,7 @@ export {
     runSubagent,
     SubagentErrors,
     subagentSession,
+    subagentsTool,
     subagentTool,
     SubagentTools,
     unlessAborted

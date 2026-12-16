@@ -16,4 +16,4 @@ const estimateTaskTokens = (task: string): number => {
 const fits = (task: string, model: Model<Api>): boolean =>
     estimateTaskTokens(task) <= model.contextWindow * taskShare
 
-export {fits, taskShare}
+export {estimateTaskTokens, fits, taskShare}

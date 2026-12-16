@@ -4,8 +4,8 @@
 
 # pi-nop
 
-**Read-only subagents for [pi](https://pi.dev): repo search, web fetch, npm package docs, web
-search, and a `/plan` panel.**
+**Read-only subagents for [pi](https://pi.dev): repo search, web fetch, npm package docs, code
+review, web search, and a `/plan` panel.**
 
 [![npm](https://img.shields.io/npm/v/@mjasnikovs/pi-nop?color=cb3837&logo=npm)](https://www.npmjs.com/package/@mjasnikovs/pi-nop)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](#license)
@@ -41,12 +41,43 @@ The main agent calls these on its own. Name a tool in your prompt to make it use
 | `subagent` | Findings from reading many files, not the files. It uses read, grep, find and ls. |
 | `subagent-fetch` | What a query asks for from one web page, not the page. |
 | `subagent-docs` | An answer from an npm package's types and README, with the latest version. Reads the installed copy, or downloads one. |
+| `subagent-review` | The bugs in a code change, each one checked against the code. Nits, speculations and pre-existing bugs are listed apart. |
 | `web-search` | Up to 10 results with title, URL and snippet. `exa` and `ddg` need no key. `brave` needs `BRAVE_SEARCH_API_KEY`. |
 | `ask_user` | Your answer to one question with 2 to 5 options. You can also type your own. Esc on the options stops the turn. In print or json mode the model decides alone. |
 
 A page or package has to fit in 75% of the subagent model's context window. A bigger one fails
 the call. On a small local model, pick a model with a larger window for `subagent-fetch` and
 `subagent-docs`.
+
+## Review
+
+Ask for a code review and the main agent calls `subagent-review`. It needs `git` on PATH, except to
+review named files. Nothing is posted anywhere.
+
+| Ask for | What it reads |
+|---|---|
+| nothing special | Uncommitted changes, new files included. With none, the last commit. |
+| the last commit | The last commit, and what you edited on top of it. |
+| this branch | Everything since it left the default branch. |
+| everything since a commit | Commits and uncommitted changes since then. |
+| files or folders | Those files whole. Works without git. |
+
+Up to four reviewers read the change, each on its own: one for `AGENTS.md` and `CLAUDE.md` rules,
+one for bugs, one for what earlier commits did on purpose, one for code comments the change breaks.
+The first needs such a file, and reads the one pi reads in each folder. The third needs old lines in
+`git`. Each names the file, the line and the code. pi-nop checks that the code is really there. Then
+a new subagent tries to prove each claim wrong.
+
+| Label | Meaning |
+|---|---|
+| bug | The change causes it and the check confirmed it. |
+| nit | The change breaks a rule in `AGENTS.md` or `CLAUDE.md`. |
+| speculation | The check did not confirm it, or the code it names is not there. |
+| pre-existing | The line that causes it is not part of the change. |
+
+The main agent can reject a bug with a quote of the code that proves it wrong. The check then runs
+again with that quote. A change bigger than 75% of the model's context window is refused. Review it
+in parts with files.
 
 ## Plan
 
@@ -58,6 +89,11 @@ reopens the current plan. `/plan` with text starts a new one and drops the curre
 3. Steps. It writes the steps, the files to touch and the test commands. Type a change, or pick
    "Edit plan" to change it by hand.
 4. Hand over. "Send to main context" sends the plan to the main agent.
+
+Every plan with steps ends with a `REVIEW` part. When the steps are done, the main agent calls
+`subagent-review` on everything since the hand over, fixes the bugs with a test for each, and
+reviews again until a round has no bugs. Esc stops it. Edits you had not committed before the hand
+over are reviewed too. Delete the part in "Edit plan" if you do not want it.
 
 In the questions and steps it can look things up with `subagent`, `subagent-fetch`,
 `subagent-docs` and `web-search`. What it learned goes in a `FACTS` part, each fact with the tool
@@ -73,12 +109,12 @@ and 1 file written outside the plan. Run `/plan` again to see which steps are do
 
 | Key | Values | Default | Meaning |
 |---|---|---|---|
-| `subagent`, `subagent-fetch`, `subagent-docs` | `{model, thinkingLevel}` | pi's current one | Model per tool. `/plan` uses the `subagent` one. |
+| `subagent`, `subagent-fetch`, `subagent-docs` | `{model, thinkingLevel}` | pi's current one | Model per tool. `/plan` and `subagent-review` use the `subagent` one. |
 | `web-search.engine` | `exa`, `brave`, `ddg` | `exa` | Search engine. |
-| `concurrency` | 1 to 4 | unlimited | Subagents running at once. |
+| `concurrency` | 1 to 4 | unlimited | Subagents running at once. A review starts up to four, then one per line it checks. |
 | `staleMinutes` | `off`, 5, 10, 20, 30 | 10 | Kill a run when the model sends nothing this long. |
 | `toolCallMinutes` | `off`, 5, 10, 15, 30 | 15 | Kill a run when one tool call takes this long. |
-| `restarts` | 0 to 3 | 2 | How many times a killed run goes again. Also how often `/plan`, `subagent-fetch` and `subagent-docs` send a bad answer back. |
+| `restarts` | 0 to 3 | 2 | How many times a killed run goes again. Also how often `/plan`, `subagent-fetch`, `subagent-docs` and `subagent-review` send a bad answer back. |
 
 ```json
 {

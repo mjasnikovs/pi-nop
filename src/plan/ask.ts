@@ -1,10 +1,11 @@
-import {readFile, stat} from 'node:fs/promises'
+import {readFile} from 'node:fs/promises'
 
 import {createReadTool, defineTool} from '@earendil-works/pi-coding-agent'
 import {stripTerminalSequences} from '@earendil-works/pi-tui'
 import {type Static, Type} from 'typebox'
 
 import {AskUserErrors, askToolName, distinctOptions, maxOptions} from '../ask/ask'
+import {regularFile} from '../subagent/disk'
 import type {GoalTask} from './goal'
 import {goalTask} from './goal'
 
@@ -62,11 +63,6 @@ const sameQuestion = (left: string, right: string): boolean => {
 }
 
 const isNone = ({file, line}: Evidence): boolean => file.trim() === none && line.trim() === none
-
-// A pipe or a device never ends, and the wait on it would hold the slot.
-const regularFile = async (path: string): Promise<void> => {
-    if (!(await stat(path)).isFile()) throw new Error(path)
-}
 
 // pi's read tool finds the file, so a path the model read with resolves the same way here.
 const fileText = async (
@@ -131,12 +127,13 @@ const handOverMessage = (
     goal: string,
     decisions: Decision[],
     plan: string,
-    changes: string[]
+    changes: string[],
+    review = ''
 ): string => {
     const answers = decisions.length === 0 ? [] : [settled, transcript(decisions).join('\n')]
     const asked = changes.map(change => goalTask({change})).join('\n')
 
-    return [goal, ...answers, plan, asked].filter(part => part !== '').join('\n\n')
+    return [goal, ...answers, plan, asked, review].filter(part => part !== '').join('\n\n')
 }
 
 const shown = (
@@ -213,7 +210,6 @@ export {
     planHead,
     questionsTask,
     quoted,
-    regularFile,
     sameQuestion
 }
 export type {AskHost, Decision, Question}

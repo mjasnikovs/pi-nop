@@ -1,7 +1,7 @@
 {
     "name": "@mjasnikovs/pi-nop",
     "version": "0.1.8",
-    "description": "Read-only subagents for pi: repo search, web fetch, npm package docs, web search, and a /plan panel.",
+    "description": "Read-only subagents for pi: repo search, web fetch, npm package docs, code review, web search, and a /plan panel.",
     "keywords": [
         "pi-package",
         "pi",
@@ -19,7 +19,8 @@
         "web-search",
         "web-fetch",
         "npm-docs",
-        "planning"
+        "planning",
+        "code-review"
     ],
     "license": "MIT",
     "author": "Edgars Mjasnikovs",

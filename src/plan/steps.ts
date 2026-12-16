@@ -2,8 +2,9 @@ import {createReadTool} from '@earendil-works/pi-coding-agent'
 import {stripTerminalSequences} from '@earendil-works/pi-tui'
 import Value from 'typebox/value'
 
+import {unmarked} from '../subagent/answer'
+import {regularFile} from '../subagent/disk'
 import type {SendBack} from '../subagent/subagent'
-import {regularFile} from './ask'
 import {goalTask} from './goal'
 import {handedTools, researchTools} from './research'
 
@@ -51,7 +52,6 @@ const fileRow = /^-\s*(\S.*)\((existing|new)\)$/
 // Models put the source at either end of the row, at times before a full stop.
 const sourceLast = /\(([^()]+)\)\.?$/
 const sourceFirst = /^\(([^()]+)\)\s*(\S.*)$/
-const unmarked = (row: string): string => row.replace(/[`*]/g, '').trim()
 
 const fileOf = (row: string): PlanFile | undefined => {
     const [, path, state] = fileRow.exec(row.replaceAll('`', '').trim()) ?? []

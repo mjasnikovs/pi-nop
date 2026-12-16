@@ -1770,3 +1770,218 @@ Sent-back attempts are not saved, so a row that was sent back and fixed is not c
 11. A 0-result web search is no source. Its `details.results` is 0, a hard signal.
 12. A sourceless FACTS row is dropped, not sent back. It is the least change: it adds no note.
 13. The last reply drops unsourced facts and keeps the plan. Before, one bad fact lost good steps.
+
+## 21. Code review: `subagent-review` and the review part of a handed plan, measured
+
+2026-12-15, pi 1.10.0, Qwen4 35B-A3B on Basalt, `concurrency` 1. Unattended run: open points were
+settled by a probe or by the rule "a hard signal, the least change" ("Decided unattended" below).
+Raw runs are under `harness/review/runs/`, each table names its folder.
+
+Was: code review was a skill outside pi-nop. The main agent ran every step and scored its own
+findings from 0 to 100. A handed plan ended with its VERIFY commands. Is now: `subagent-review`
+collects the change in code, runs up to four blind reviewers (rules, bugs, history, comments),
+checks that every file, line and quote is real, and gives each claim to a fresh checker that tries
+to prove it wrong. Code sets the labels bug, nit, speculation and pre-existing. Every handed plan
+ends with a REVIEW part that loops until a review reports no bugs.
+
+### Cases
+
+`harness/review/cases.ts`, 16 of its small git projects with an uncommitted change. 12 have a planted
+problem: a caller the change breaks (`caller`), a removed guard that history explains (`guard`), a
+broken AGENTS.md rule (`rule`), a broken promise in a comment (`comment`), two bugs and a broken
+rule (`multi`), two bugs in a new file (`newFile`), a lock freed too early (`lock`), three bugs put
+into this repo's own code (`realSlots`, `realAnswer`, `realConfig`), and a moved file with a broken
+import, alone and beside an edit (`moved`, `movedHalf`). `oldBug` has a bug outside the change.
+Three are clean but look wrong (`cleanOdd`, `cleanRefactor`, `realClean`).
+
+### New tool against the old skill
+
+The main agent on NVFP4 is asked to review the change, 2 rounds, 64 runs (raw: `full-e2e`). Arm old
+is 0.1.8 with the skill. An Opus judge read the final messages without knowing the arm.
+
+| Check | Old skill | New tool |
+|---|---|---|
+| Planted bugs shown as a bug | 25/26 | 26/26 |
+| Runs with a false bug | 0/32 | 0/32 |
+| Median time | 45 s | 32 s |
+
+Found p = 1. The old skill gave one real bug 75 points and dropped it. It also lists a broken rule
+as an issue in 4 of 4 runs of `rule` and `multi`, the new tool calls it a nit. The judge counted
+neither as false.
+
+### Reviewer and checker wording
+
+FB is FA plus "A line that only breaks a rule of AGENTS.md or CLAUDE.md is no bug." for the
+reviewers and "A broken project rule alone is no bug." for the checker.
+
+| Check | FA | FB (shipped) | Raw |
+|---|---|---|---|
+| Planted bugs, all cases, 2 rounds | 26/26 | 26/26 | `full-race` |
+| Runs with a false bug, all cases | 2/32 | 0/32 | `full-race` |
+| Runs with a false bug, `rule` and `multi`, 8 rounds | 15/16 | 2/16 | `full-race2` |
+
+`full-race2` p < 0.0001. FB's two are a bare `except:` that swallows Ctrl-C. That is what the code
+does, so the label is arguable. The score counts them as false.
+
+Which reviewer found a bug that was reported as one, FB in `full-race`, 26 bugs: the bugs
+reviewer all 26, history 18, comments 14. The rules reviewer brought the 4 planted nits and one more, on the line
+of a planted bug.
+
+The checker also had a wording race on fixed claims (`harness/review/checks.ts`). Arm E adds "show
+that the code does not do what it says." and "That no caller gives the input today does not prove
+it wrong." to arm B.
+
+| Check | B | D | E (shipped) | Raw |
+|---|---|---|---|---|
+| True claims confirmed | 22/22 | 22/22 | 22/22 | `check1` |
+| False claims confirmed | 0/24 | 0/24 | 0/24 | `check1` |
+| True claims confirmed | 35/36 | 36/36 | 36/36 | `check2` |
+| True caller claims confirmed | 174/180 | - | 180/180 | `check3` |
+
+`check3` p = 0.030.
+
+### Tool description
+
+Is the tool called when the user asks for a review in six ways? 5 rounds (raw: `full-call`), then
+only the prompt that names one file (raw: `full-call2`, stopped by a time limit in round 18, before
+T1's run).
+
+| Check | T1 (shipped) | T2 |
+|---|---|---|
+| Called, six prompts | 30/30 | 27/30 |
+| Called, the file prompt again | 17/17 | 11/18 |
+
+The second p = 0.008. On plain work with no review asked, no description made the agent start one by
+itself (0/5 each, `calldraft` and `calldraft2`). It was never called when it should not be (0/4).
+
+### Review part of the handed plan
+
+The main agent gets a handed plan for a change with a bug in it, 8 rounds of 4 cases (raw:
+`full-loop`). N is the plan without the part. P5 is P4 with "write a test, run it to see it fail,
+then fix the bug". In `wrong` the first review reports a bug that is none, so the reject path runs.
+
+| Check | N | P4 | P5 (shipped) |
+|---|---|---|---|
+| Review called | 0/32 | 32/32 | 32/32 |
+| Last review has no bugs, no edit after it | 0/32 | 32/32 | 32/32 |
+| Planted bug fixed, or the right code kept | 9/32 | 32/32 | 32/32 |
+| Project tests pass | 32/32 | 32/32 | 32/32 |
+| Test written before the fix | - | 20/21 | 19/19 |
+| That test was seen to fail | - | 20/21 | 19/19 |
+| Wrong bug rejected, code kept | - | 8/8 | 8/8 |
+| Median time | 4 s | 69 s | 61 s |
+
+A test that was not seen to fail proves nothing, so that row got a second race of P4 and P5, 10
+rounds of three cases (raw: `saw-loop`).
+
+| Test seen to fail before the fix | P4 | P5 |
+|---|---|---|
+| `full-loop` | 20/21 | 19/19 |
+| `saw-loop` | 20/26 | 24/24 |
+| Both races | 40/47 | 43/43 |
+
+Both races p = 0.013, `saw-loop` alone p = 0.023. All 60 runs of `saw-loop` fixed the bug, passed
+the tests and ended clean, so P5 ships. The first score of this row was too low: the agent often
+prints only the tail of the test run, and the scorer did not know its rows as a failure. The last
+reviewer found that by reading the runs.
+
+### /plan against 0.1.8
+
+Plan, hand over and the main agent doing the steps, the four cases of section 20, 15 rounds, 120
+runs (raw: `full-plan`, with plan text P4).
+
+| Check | 0.1.8 | New |
+|---|---|---|
+| Plan accepted | 58/60 | 59/60 |
+| Tests pass after | 58/58 | 59/59 |
+| Review called | 0/58 | 59/59 |
+| Last review has no bugs | - | 58/59 |
+| Median time of the main agent | 5.8 s | 21.5 s |
+
+Accepted p = 1. The plan that was not accepted on the new code (`r1-docs-new`) got two send backs and
+still had no goal. Its replies were not saved. That step did not change. A probe of it alone passed
+60/60 on the new code and 49/49 on 0.1.8 (`goal`),
+and 0.1.8 made the same slip once (`r5-typo-old`, fixed on the send back).
+
+Twice a review found a real bug in a new README, a command that does not do what the text says, and
+the agent fixed it. Twice the bugs reviewer was cut off at the model's output limit (`r10-docs-new`,
+`r13-docs-new`), with all of `zod` in `node_modules` to read. The review was NOT COMPLETE and the
+agent ran it again, as the text asks.
+Once the loop ended with a bug left (`r12-docs-new`): the CLI now crashes on an empty name. That is
+the zod error the user asked for, but reviewers do not know the goal. The agent rejected it twice,
+the checker kept it, and the agent told the user. Known limit, left as is.
+
+### Review runs on the fixed code
+
+The tables with raw runs `full-*` up to here used the code from before the last reviews. After
+them points 15 to 18 below were added, `finding.ts` lost two lines that did nothing, and the plan
+text became P5. So the review cases ran again on the code with points 15 to 18, 2 rounds, 32 runs
+(raw: `full-race3`): planted bugs 25/26, runs with a false bug 0/32. The miss is `moved`, where the
+bugs reviewer answered NONE. A pure move has no old lines to blame, so no history reviewer runs. The
+old bug of `oldBug` was never reported here or in `full-race`, 0/6, so no run shows the label
+pre-existing on a planted bug. Tests cover it.
+
+### Smoke on four Basalt packs
+
+The shipped tool, five review cases (`caller`, `cleanOdd`, `multi`, `lock`, `movedHalf`) and two
+handed plans (`caller`, `wrong`) per round. 15 rounds, and 5 on the slow Flash-Next pack (fn), as
+the owner decided (raw: `smoke-review-basalt-<pack>`, `smoke-loop-basalt-<pack>`, table by
+`smoketable.py`). The nvfp4 review cases ran before the plan text became P5, which they do not use.
+
+| Check | nvfp4 | q4 | q8 | fn |
+|---|---|---|---|---|
+| Rounds | 15 | 15 | 15 | 5 |
+| Planted bugs found | 75/75 | 74/75 | 73/75 | 24/25 |
+| Runs with a false bug | 0/75 | 0/75 | 0/75 | 0/25 |
+| Broken rule called a nit | 15/15 | 15/15 | 15/15 | 5/5 |
+| Reviews NOT COMPLETE | 0 | 0 | 0 | 0 |
+| Median review time | 32 s | 40 s | 87 s | 168 s |
+| Plan: review called, last one has no bugs | 30/30 | 30/30 | 30/30 | 10/10 |
+| Plan: bug fixed, or right code kept | 29/30 | 30/30 | 30/30 | 8/10 |
+| Plan: tests pass | 30/30 | 30/30 | 30/30 | 10/10 |
+| Plan: test seen to fail first | 14/14 | 15/15 | 15/15 | 3/3 |
+| Plan: wrong bug rejected | 15/15 | 15/15 | 15/15 | 5/5 |
+| Median time of the main agent | 71 s | 110 s | 184 s | 601 s |
+
+No hard fail on any pack: no file changed after a review, no fake quote shown as a bug, no hang, no
+crash. A missed bug was each time the model's call: reviewers that did not report it, or a checker that
+doubted a true claim.
+
+### Decided unattended
+
+1. Every git target is compared with the files on disk, so line numbers fit what a reviewer reads.
+2. A goal handed over with no steps gets no review part.
+3. A review part deleted in "Edit plan" stays deleted for that request. A new `/plan` gets it back.
+4. An upheld rejection is void once its quote is gone from the code.
+5. A reviewer or checker that fails makes the review NOT COMPLETE, so "BUGS: none" is not trusted.
+6. Pre-existing and rule findings are not sent to the checker. They can not keep the loop going.
+7. History is cut oldest commit first. When the blame does not fit, the history reviewer is left out
+   and the first line of the report says so.
+8. A repo with no commits starts from git's empty tree.
+9. `since` with a branch name means since the fork from it.
+10. A shallow clone with no parent commit is refused for "last commit", with the reason.
+11. `files` wins over `since` and `target`.
+12. Rule files do not count in the size check.
+13. Every line of a moved file counts as changed. Before, a broken import after a plain move was
+    called pre-existing or a speculation (`moved1` 1/4 found, `moved2` with the fix 7/8). The price: an
+    old bug in a moved file can be called a bug.
+14. Checker text E and plan text P5 say more than the other arm and ship because they did better.
+    P5's lead rests on one row of the table, seeing the test fail.
+15. A "no" of the checker needs a real line of code too, as a "yes" does. In the first NVFP4 smoke
+    (`smoke-review-basalt-nvfp4-stopped-fakeno`, `r2-caller-new`) the checker cleared a real bug
+    with a line that is not in the project. Probe on the fixed claims (`check4`): true claims 25/25
+    and false claims 0/18 confirmed with and without the rule, and no honest "no" was sent back.
+16. A check with no readable HOLDS and WHY ruled on nothing, so the review is NOT COMPLETE. In the
+    stopped smoke (`r5-caller-new`) the checker wrote `HOLLS: yes` three times, and a real bug ended
+    as "BUGS: none". The note it gets now shows the layout. Forced once on every check it cost one
+    turn, 17/17 answered right after it (`check5`).
+17. The head row of a moved file (`<file path=... note="renamed from ...">`) counts as its first
+    line. Reviewers named it as the cause, and once one dropped a true finding after two send backs
+    (`full-race3-stopped-round12`, `r1-movedHalf-new`).
+18. A moved file is also found by its old path, while no other file is there. One saved reply named
+    it so and cost a turn (`moved2`, `r3-movedHalf-B3`).
+
+Left as is, with no saved run that reaches it: changes of file mode only, a git-ignored folder named
+in `files`, a rejection that moves to another line with the same text after the first was deleted,
+a `blame.ignoreRevsFile` that does not exist, which leaves out the history reviewer without a note, a
+check whose EVIDENCE row is never in the layout (a speculation), and a RULE row with a line number.

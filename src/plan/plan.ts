@@ -9,6 +9,7 @@ import Value from 'typebox/value'
 
 import {boxed, frameRows} from '../config/box'
 import {modelSpec} from '../config/config'
+import {startOf} from '../subagent/review/change'
 import {configuredOptions, subagentSession} from '../subagent/subagent'
 import type {SubagentSession, SubagentUpdate} from '../subagent/subagent'
 import {progressLabel} from '../subagent/progress'
@@ -20,6 +21,7 @@ import {goalPrompt, goalTask, parseGoal, sendBackGoal} from './goal'
 import {PlanPanel} from './panel'
 import type {PanelActions, PanelState} from './panel'
 import {researchDefinitions, researchTools} from './research'
+import {handedReview, reviewRules, reviewText, splitReview} from './review'
 import {
     editText,
     misplaced,
@@ -63,6 +65,10 @@ type PlanState = Steps & {
     handed: boolean
     /** What each FILES row was on disk at hand over. */
     disk?: string[]
+    /** The review part as the user left it: '' is a deleted one. */
+    review: string
+    /** The commit the review after hand over starts from. Undefined without git. */
+    start?: string
     /** Typed steps changes since the last saved edit, which is final. The goal predates them. */
     changes: string[]
 }
@@ -83,16 +89,19 @@ type Run = {
 
 const checkEdit = async (
     cwd: string,
-    saved: Steps,
+    saved: PlanState,
     text: string
-): Promise<{plan: Steps} | {reason: string} | 'unchanged'> => {
-    const plan = parseSteps(text)
+): Promise<{plan: Steps & {review: string}} | {reason: string} | 'unchanged'> => {
+    const {plan: steady, review} = splitReview(text)
+    const parsed = parseSteps(steady)
 
-    if (plan === undefined) return {reason: layoutTitle}
+    if (parsed === undefined) return {reason: layoutTitle}
+
+    const plan = {...parsed, review}
     // Before the disk check: a file made since planning must not refuse a plan left as it was.
     const {steps, files, facts, verify} = saved
 
-    if (Value.Equal(plan, {steps, files, facts, verify})) return 'unchanged'
+    if (Value.Equal(plan, {steps, files, facts, verify, review: saved.review})) return 'unchanged'
 
     const wrong = await misplaced(cwd, plan.files, undefined)
     return wrong === undefined ? {plan} : {reason: misplacedTitles[wrong.state](wrong.path)}
@@ -103,6 +112,7 @@ const idle: PlanState = {
     decisions: [],
     asked: false,
     handed: false,
+    review: reviewRules,
     changes: [],
     steps: [],
     files: [],
@@ -126,7 +136,9 @@ const lastPlan = (ctx: ExtensionContext): {state: PlanState; after: SessionEntry
     const saved = branch[at]
 
     if (saved === undefined || !isPlanEntry(saved)) return {state: idle, after: []}
-    return {state: {...idle, ...saved.data}, after: branch.slice(at + 1)}
+    // A plan handed before there was a review part got none.
+    const review = saved.data?.handed === true ? '' : idle.review
+    return {state: {...idle, review, ...saved.data}, after: branch.slice(at + 1)}
 }
 
 export default function (pi: ExtensionAPI) {
@@ -150,6 +162,7 @@ export default function (pi: ExtensionAPI) {
         files: state.files,
         facts: state.facts,
         verify: state.verify,
+        review: state.review,
         handed: state.handed,
         progress: tracked,
         question: running?.waiting?.question,
@@ -189,15 +202,25 @@ export default function (pi: ExtensionAPI) {
     const handOver = async (ctx: ExtensionContext): Promise<void> => {
         const plan = state
         const {goal, decisions} = plan
-        const message = handOverMessage(goal ?? '', decisions, stepsText(plan), plan.changes)
-        const disk = await stamps(ctx.cwd, plan)
+        const [disk, start] = await Promise.all([
+            stamps(ctx.cwd, plan),
+            startOf((...call) => pi.exec(...call), ctx.cwd)
+        ])
+        const planned = plan.steps.length > 0
+        const message = handOverMessage(
+            goal ?? '',
+            decisions,
+            stepsText(plan),
+            plan.changes,
+            planned ? handedReview(plan.review, start) : ''
+        )
 
         // A new request or a tree move while the stamps were read replaced this plan.
         if (state !== plan) return
 
         // A reload while the stamps were read leaves a pi that throws.
         try {
-            save(plan.steps.length > 0 ? {...plan, handed: true, disk} : idle)
+            save(planned ? {...plan, handed: true, disk, start} : idle)
             // Without deliverAs pi refuses a message while the main agent is busy.
             if (goal !== undefined) pi.sendUserMessage(message, {deliverAs: 'followUp'})
         } catch {
@@ -207,7 +230,7 @@ export default function (pi: ExtensionAPI) {
         void track(ctx)
     }
 
-    const saveEdit = (opened: PlanState, plan: Steps): void => {
+    const saveEdit = (opened: PlanState, plan: Steps & {review: string}): void => {
         // A restore while the edit was open replaced this plan.
         if (state !== opened) return
 
@@ -422,7 +445,7 @@ export default function (pi: ExtensionAPI) {
                 failedText = text
             } else {
                 current.knowsGoal = true
-                save({...idle, request, goal})
+                save({...idle, request, goal, review: state.review})
             }
 
             running = undefined
@@ -447,7 +470,9 @@ export default function (pi: ExtensionAPI) {
         const editLoop = async (): Promise<void> => {
             const opened = state
             let prompt = editTitle
-            let text = editText(opened)
+            let text = [editText(opened), reviewText(opened.review)]
+                .filter(part => part !== '')
+                .join('\n')
 
             for (;;) {
                 const edited = await ctx.ui.editor(prompt, text)
@@ -491,7 +516,12 @@ export default function (pi: ExtensionAPI) {
                     },
                     changeGoal: () => {
                         closeSubagent()
-                        save({...idle, request: state.request, goal: state.goal})
+                        save({
+                            ...idle,
+                            request: state.request,
+                            goal: state.goal,
+                            review: state.review
+                        })
                         repaint?.()
                     },
                     handOver: () => {

@@ -73,6 +73,7 @@ const state = (over: Partial<PanelState> = {}): PanelState => ({
     files: [],
     facts: [],
     verify: [],
+    review: '',
     running: false,
     status: '',
     ...over

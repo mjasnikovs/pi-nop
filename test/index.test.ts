@@ -13,15 +13,16 @@ beforeEach(() => {
 })
 
 describe('extension', () => {
-    test('registers the subagent, fetch, docs, search and ask tools', () => {
+    test('registers the subagent, fetch, docs, review, search and ask tools', () => {
         register(pi)
 
-        expect(registerTool).toHaveBeenCalledTimes(5)
+        expect(registerTool).toHaveBeenCalledTimes(6)
         const names = registerTool.mock.calls.map(([tool]) => (tool as ToolDefinition).name)
         expect(names).toEqual([
             'subagent',
             'subagent-fetch',
             'subagent-docs',
+            'subagent-review',
             'web-search',
             'ask_user'
         ])

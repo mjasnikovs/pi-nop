@@ -185,12 +185,17 @@ const inventedNote = (text: string, sources: Source[], where: string): string | 
     ].join('\n')
 }
 
+const unmarked = (row: string): string => row.replace(/[`*]/g, '').trim()
+
 export {
+    unmarked,
     AnswerErrors,
     inventedNote,
+    labelled,
     layoutPrompt,
     missingFrom,
     normalize,
+    normalizeLine,
     parseAnswer,
     substantive,
     verifyAnswer
