@@ -753,7 +753,11 @@ describe('the tool', () => {
         [{since: '', files: [], target: 'branch'}, 'branch']
     ])('the row for %p names what is reviewed', (args, title) => {
         const theme = {fg: (_: string, text: string) => text, bold: (text: string) => text}
-        const row = tool.renderCall?.(args as never, theme as never, {state: {}} as never)
+        const row = tool.renderCall?.(
+            args as never,
+            theme as never,
+            {state: {}, invalidate: () => undefined} as never
+        )
         expect(row?.render(80)[0]).toContain(`${reviewName} - ${title}`)
     })
 

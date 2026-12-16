@@ -1864,7 +1864,8 @@ then fix the bug". In `wrong` the first review reports a bug that is none, so th
 |---|---|---|---|
 | Review called | 0/32 | 32/32 | 32/32 |
 | Last review has no bugs, no edit after it | 0/32 | 32/32 | 32/32 |
-| Planted bug fixed, or the right code kept | 9/32 | 32/32 | 32/32 |
+| Planted bug fixed | 1/24 | 24/24 | 24/24 |
+| Right code kept in `wrong` | 8/8 | 8/8 | 8/8 |
 | Project tests pass | 32/32 | 32/32 | 32/32 |
 | Test written before the fix | - | 20/21 | 19/19 |
 | That test was seen to fail | - | 20/21 | 19/19 |
