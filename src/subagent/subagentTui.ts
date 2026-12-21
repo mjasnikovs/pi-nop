@@ -134,8 +134,13 @@ const firstText = (result: SubagentToolResult): string => {
 }
 
 // A turn of only tool calls has no text, but it proves the run is past starting.
-const idleMessage = (details: SubagentDetails | undefined): string =>
-    details === undefined ? 'starting…' : 'working…'
+const idleMessage = (details: SubagentDetails | undefined): string => {
+    if (details === undefined) return 'starting…'
+    const files = details.written?.length ?? 0
+    return files === 0 ? 'working…' : (
+            `working… wrote ${String(files)} file${files === 1 ? '' : 's'}`
+        )
+}
 
 const statusMessage = (
     details: SubagentDetails | undefined,

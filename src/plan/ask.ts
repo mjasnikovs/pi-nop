@@ -6,6 +6,7 @@ import {type Static, Type} from 'typebox'
 
 import {AskUserErrors, askToolName, distinctOptions, maxOptions} from '../ask/ask'
 import {regularFile} from '../subagent/disk'
+import {workHint} from '../subagent/work'
 import type {GoalTask} from './goal'
 import {goalTask} from './goal'
 
@@ -132,8 +133,9 @@ const handOverMessage = (
 ): string => {
     const answers = decisions.length === 0 ? [] : [settled, transcript(decisions).join('\n')]
     const asked = changes.map(change => goalTask({change})).join('\n')
+    const steps = plan === '' ? [] : [plan, workHint]
 
-    return [goal, ...answers, plan, asked, review].filter(part => part !== '').join('\n\n')
+    return [goal, ...answers, ...steps, asked, review].filter(part => part !== '').join('\n\n')
 }
 
 const shown = (

@@ -10,4 +10,13 @@ const canonical = (value: unknown): unknown => {
 const callKey = (name: string, args: unknown): string =>
     `${name} ${JSON.stringify(canonical(args))}`
 
-export {callKey}
+const changesFiles = new Set(['edit', 'write'])
+
+/** True for a successful edit not made before. A repeated one is the loop itself. */
+const newEdit = (edits: Set<string>, name: string, key: string, isError: boolean): boolean => {
+    if (!changesFiles.has(name) || isError || edits.has(key)) return false
+    edits.add(key)
+    return true
+}
+
+export {callKey, newEdit}

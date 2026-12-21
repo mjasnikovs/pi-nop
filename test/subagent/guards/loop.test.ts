@@ -125,4 +125,36 @@ describe('createLoop', () => {
     test('dispose is a no-op', () => {
         expect(() => loop().guard.dispose()).not.toThrow()
     })
+
+    describe('a writing run', () => {
+        const round = (send: ReturnType<typeof loop>['send'], content: string, isError = false) => {
+            send(
+                start('write', {path: 'a.ts', content}),
+                end('write', {path: 'a.ts', content}, {isError})
+            )
+            send(start('bash', {command: 'bun test'}), end('bash', {command: 'bun test'}))
+        }
+        test('a new edit lets the same test run again', () => {
+            const {onTrip, send} = loop()
+            for (let i = 0; i < 8; i += 1) round(send, String(i))
+
+            expect(onTrip).not.toHaveBeenCalled()
+        })
+
+        test('the same edit again is the loop itself', () => {
+            const {onTrip, send} = loop()
+            for (let i = 0; i < 5; i += 1) round(send, 'same')
+
+            const [hit] = onTrip.mock.calls[0] as [{hint: string}]
+            expect(hit.hint).toContain('write(')
+        })
+
+        test('a failed edit changes nothing, so the test is still a repeat', () => {
+            const {onTrip, send} = loop()
+            for (let i = 0; i < 5; i += 1) round(send, String(i), true)
+
+            const [hit] = onTrip.mock.calls[0] as [{hint: string}]
+            expect(hit.hint).toContain('bash(')
+        })
+    })
 })

@@ -1,6 +1,6 @@
 import type {Guard, Trip} from './guard'
 import {noop} from './guard'
-import {callKey} from './key'
+import {callKey, newEdit} from './key'
 import type {Visited} from './visited'
 
 // MAGIC NUMBER: pi-task's limit. Eight dead calls in a row is past any honest run of misses.
@@ -25,6 +25,8 @@ const createGround = (
     const seen = new Set<string>()
     const repeats = new Set<string>()
     const asked = new Map<string, string>()
+    const edits = new Set<string>()
+    const running = new Map<string, string>()
     let streak = 0
     let waiting = 0
     let held = 0
@@ -55,6 +57,7 @@ const createGround = (
             if (event.type === 'tool_execution_start') {
                 const key = callKey(event.toolName, event.args)
                 if (seen.has(key)) repeats.add(event.toolCallId)
+                running.set(event.toolCallId, key)
 
                 if (!waits.has(event.toolName)) seen.add(key)
                 else {
@@ -67,6 +70,10 @@ const createGround = (
             const repeat = repeats.delete(event.toolCallId) || ownRepeat(event.result)
             if (waits.has(event.toolName)) settle(event.toolCallId, event.isError)
             judge(repeat || event.isError)
+            const key = running.get(event.toolCallId)
+            running.delete(event.toolCallId)
+            if (key !== undefined && newEdit(edits, event.toolName, key, event.isError))
+                for (const other of seen) if (!edits.has(other)) seen.delete(other)
         },
         dispose: noop
     }

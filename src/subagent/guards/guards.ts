@@ -19,6 +19,7 @@ type GuardSettings = {
     toolCallMs: number | undefined
     restarts: number
     waits?: ReadonlySet<string>
+    writes?: boolean
 }
 
 type GuardWatch = {hit: () => GuardHit | undefined; stop: () => void}
@@ -83,12 +84,24 @@ const watchGuards = (
     ]
     if (settings.staleMs !== undefined) guards.push(createStale(trip, settings.staleMs, clock))
     if (settings.toolCallMs !== undefined)
-        guards.push(createToolCall(trip, settings.toolCallMs, clock, settings.waits))
+        guards.push(
+            createToolCall(
+                trip,
+                settings.toolCallMs,
+                clock,
+                // A writing run's shell has its own timeout, and this timer would beat it.
+                settings.writes === true ?
+                    new Set([...(settings.waits ?? []), 'bash'])
+                :   settings.waits
+            )
+        )
     if (contextWindow > 0) guards.push(createChurn(trip, contextWindow))
 
     const named = nameBlankIds()
     const unsubscribe = session.subscribe(raw => {
         const event = named(raw)
+        // A writer's overflow ends the run with no retry, then pi compacts and runs on.
+        if (event.type === 'agent_start') ended = false
         closing = event.type === 'agent_end' && !event.willRetry
         for (const guard of guards) guard.onEvent(event)
         if (closing) ended = true

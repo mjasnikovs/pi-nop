@@ -50,6 +50,18 @@ describe('writes', () => {
         expect(writes(entries)).toEqual(['a.js'])
     })
 
+    test('gives the paths subagent-work wrote, from its result', () => {
+        const result = (toolName: string, details: unknown): SessionEntry =>
+            ({type: 'message', message: {role: 'toolResult', toolName, details}}) as never
+        const entries = [
+            said('assistant', call('edit', {path: 'a.js'})),
+            result('subagent-work', {written: ['b.js', 3, 'a.js']}),
+            result('subagent-work', undefined),
+            result('subagent', {written: ['c.js']})
+        ]
+        expect(writes(entries)).toEqual(['a.js', 'b.js'])
+    })
+
     test('skips a call whose path is not text', () => {
         expect(writes([said('assistant', call('edit', {}), call('write', {path: 3}))])).toEqual([])
     })

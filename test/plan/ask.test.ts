@@ -13,6 +13,7 @@ import {
     sameQuestion
 } from '../../src/plan/ask'
 import type {AskHost, Question} from '../../src/plan/ask'
+import {workHint} from '../../src/subagent/work'
 import {noFifo} from '../fifo'
 import {tempTree} from '../tree'
 
@@ -137,14 +138,28 @@ describe('handOverMessage', () => {
     })
 
     const plan = 'STEPS:\n1. Greet.\nFILES:\n- a.js (existing)'
-    test('the steps come after a blank line', () => {
-        expect(handOverMessage('Be nice.', [], plan, [])).toBe(`Be nice.\n\n${plan}`)
-        expect(handOverMessage('Be nice.', decisions, plan, [])).toEndWith(`A2: No\n\n${plan}`)
+    test('the steps come after a blank line, with the worker hint after them', () => {
+        expect(handOverMessage('Be nice.', [], plan, [])).toBe(`Be nice.\n\n${plan}\n\n${workHint}`)
+        expect(handOverMessage('Be nice.', decisions, plan, [])).toEndWith(
+            `A2: No\n\n${plan}\n\n${workHint}`
+        )
     })
 
-    test('typed changes come last, one line each, as measured', () => {
+    test('the worker hint is the measured text', () => {
+        expect(workHint).toBe(
+            'Parts this plan spells out as independent, with separate files, can go to subagent-work workers in one message.'
+        )
+    })
+
+    test('with no steps there is no worker hint', () => {
+        expect(handOverMessage('Be nice.', decisions, '', ['No README.'], 'REVIEW:')).not.toContain(
+            workHint
+        )
+    })
+
+    test('typed changes follow the hint, one line each as measured', () => {
         expect(handOverMessage('Be nice.', [], plan, ['No README.', 'Short test.'])).toBe(
-            `Be nice.\n\n${plan}\n\nChange asked by the user: No README.\nChange asked by the user: Short test.`
+            `Be nice.\n\n${plan}\n\n${workHint}\n\nChange asked by the user: No README.\nChange asked by the user: Short test.`
         )
     })
 })

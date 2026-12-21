@@ -1,6 +1,6 @@
 import type {Guard, Trip} from './guard'
 import {noop} from './guard'
-import {callKey} from './key'
+import {callKey, newEdit} from './key'
 import type {ReadCall, Visited} from './visited'
 import {readCall, readEnd} from './visited'
 
@@ -40,6 +40,7 @@ const revisits = (window: Entry[], path: string): number => {
 
 const createLoop = (trip: Trip, visited: Visited): Guard => {
     const window: Entry[] = []
+    const edits = new Set<string>()
 
     return {
         onEvent: event => {
@@ -47,6 +48,9 @@ const createLoop = (trip: Trip, visited: Visited): Guard => {
                 const entry = window.find(other => other.id === event.toolCallId)
                 if (entry?.read !== undefined)
                     entry.read = readEnd(entry.read, event.result, event.isError)
+                // After a new edit a check or a read can give a new result.
+                if (entry !== undefined && newEdit(edits, event.toolName, entry.key, event.isError))
+                    window.splice(0, window.length, ...window.filter(other => edits.has(other.key)))
                 return
             }
 

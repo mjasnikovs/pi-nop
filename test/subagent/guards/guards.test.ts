@@ -199,6 +199,45 @@ describe('watchGuards', () => {
         expect(abort).not.toHaveBeenCalled()
     })
 
+    test('a run pi starts again after compacting an overflow is guarded again', () => {
+        const {session, emit, abort} = fakeSession()
+        const watch = watchGuards(session, settings, 0, fakeClock())
+        emit({type: 'agent_end', messages: [], willRetry: false} as never)
+        emit({type: 'agent_start'})
+        for (let i = 0; i < 5; i += 1) emit(start('ls', {path: '.'}))
+
+        expect(watch.hit()?.id).toBe('loop')
+        expect(abort).toHaveBeenCalledTimes(1)
+    })
+
+    test('a writing run times its shell itself, so bash never trips the tool-call guard', () => {
+        const {session, emit} = fakeSession()
+        const clock = fakeClock()
+        const watch = watchGuards(
+            session,
+            {...settings, staleMs: undefined, writes: true},
+            0,
+            clock
+        )
+        emit(start('bash', {command: 'bun test'}, 'call-1'))
+        clock.advance(60 * minute)
+        expect(watch.hit()).toBeUndefined()
+
+        emit(start('read', {path: 'a.ts'}, 'call-2'))
+        clock.advance(15 * minute)
+        expect(watch.hit()?.id).toBe('tool-call')
+    })
+
+    test('a reading run is timed on bash like any tool', () => {
+        const {session, emit} = fakeSession()
+        const clock = fakeClock()
+        const watch = watchGuards(session, {...settings, staleMs: undefined}, 0, clock)
+        emit(start('bash', {command: 'bun test'}, 'call-1'))
+        clock.advance(15 * minute)
+
+        expect(watch.hit()?.id).toBe('tool-call')
+    })
+
     test('the ground guard gets the waiting tools from the settings', () => {
         const {session, emit, abort} = fakeSession()
         const waits = new Set(['ask_user'])

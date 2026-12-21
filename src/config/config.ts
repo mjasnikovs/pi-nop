@@ -8,7 +8,7 @@ import {type Static, type TSchema, Type} from 'typebox'
 import Value from 'typebox/value'
 
 const configFile = 'pi-nop.json'
-const tools = ['subagent', 'subagent-fetch', 'subagent-docs'] as const
+const tools = ['subagent', 'subagent-fetch', 'subagent-docs', 'subagent-work'] as const
 const searchTool = 'web-search'
 const engines = ['exa', 'brave', 'ddg'] as const
 const thinkingLevels = [
@@ -105,7 +105,9 @@ const toolCallMinutes = choice({
     id: 'toolCallMinutes',
     section: 'guards',
     label: 'one tool call runs for',
-    description: 'Kill the run when a single read, grep, find or ls does not return in this time.',
+    description:
+        'Kill the run when a single read, grep, find or ls does not return in this time. For the '
+        + 'main agent and subagent-work: stop a shell command that has no timeout of its own.',
     levels: [off, 5, 10, 15, 30],
     fallback: 15
 })
@@ -118,9 +120,21 @@ const restarts = choice({
         'How many times a run goes again: after a kill, with a hint about what went wrong, or '
         + 'after an answer is sent back: by /plan for a goal or steps, by subagent-fetch, '
         + 'subagent-docs and subagent-review for evidence not in the source. 0 keeps the '
-        + 'guards, fails on the first kill and sends nothing back.',
+        + 'guards, fails on the first kill and sends nothing back. For the main agent: how '
+        + 'many notes it gets per message you send.',
     levels: [0, 1, 2, 3],
     fallback: 2
+})
+
+const mainGuards = choice({
+    id: 'mainGuards',
+    section: 'guards',
+    label: 'guard the main agent',
+    description:
+        'Stop the main agent when it makes the same call again and again, writes the same text '
+        + 'over and over, or ends with no answer. Shell commands get a timeout.',
+    levels: ['on', off],
+    fallback: 'on'
 })
 
 const settings: Setting[] = [
@@ -129,7 +143,8 @@ const settings: Setting[] = [
     concurrency,
     staleMinutes,
     toolCallMinutes,
-    restarts
+    restarts,
+    mainGuards
 ]
 
 const strict = {additionalProperties: false}
@@ -294,6 +309,7 @@ export {
     inherit,
     loadConfig,
     loadSafely,
+    mainGuards,
     missingModel,
     modelOf,
     modelSpec,

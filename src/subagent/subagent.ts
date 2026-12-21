@@ -34,6 +34,8 @@ import type {GuardSettings} from './guards/guards'
 import {guardSettings, watchGuards} from './guards/guards'
 import type {SubagentDetails, SubagentUpdate} from './progress'
 import {slots} from './slots'
+import {capShellTimeout, trackWritten} from './written'
+import type {Written} from './written'
 import {renderCall, renderResult, toolProgress} from './subagentTui'
 
 enum SubagentErrors {
@@ -51,7 +53,10 @@ enum SubagentTools {
     Read = 'read',
     Grep = 'grep',
     Find = 'find',
-    Ls = 'ls'
+    Ls = 'ls',
+    Edit = 'edit',
+    Write = 'write',
+    Bash = 'bash'
 }
 
 type SubagentOptions = {
@@ -62,6 +67,9 @@ type SubagentOptions = {
     model?: Model<Api>
     customTools?: ToolDefinition[]
     waitingTools?: string[]
+    /** The run may change files: it reads AGENTS.md, may compact, and its shell commands get a
+     * timeout in place of the tool-call guard. */
+    writes?: boolean
 }
 
 // A function is read again on every attempt, so a restart can carry what the run learned.
@@ -153,13 +161,15 @@ const buildSession = async (options: SubagentOptions): Promise<AgentSession> => 
         noSkills: true,
         noPromptTemplates: true,
         noThemes: true,
-        noContextFiles: true,
+        noContextFiles: options.writes !== true,
+        ...(options.writes === true ? {extensionFactories: [capShellTimeout]} : {}),
         systemPrompt: options.prompt
     })
     await loader.reload()
     // A compacted page is a summary, and the model answers from it as if it were the page.
     // Overflowing must fail the run instead. Reload rereads the files, so this goes after it.
-    settingsManager.applyOverrides({compaction: {enabled: false}})
+    // A worker's result is its files, so a summary does not hurt it; dying half way does.
+    settingsManager.applyOverrides({compaction: {enabled: options.writes === true}})
 
     const {session} = await createAgentSession({
         cwd: options.cwd,
@@ -185,13 +195,14 @@ const watchTurn = (
     task: string,
     startedAt: number,
     restarts: number,
-    onUpdate: SubagentUpdate
+    onUpdate: SubagentUpdate,
+    writes: boolean
 ): {watch: TurnWatch; stop: () => void} => {
     const watch: TurnWatch = {compacted: false}
     let lastText = ''
     const stop = session.subscribe(event => {
-        // Compaction is off in buildSession; this catches it coming back through a pi change.
-        if (event.type === 'compaction_start') {
+        // Compaction is off for a reader in buildSession; this catches it coming back through pi.
+        if (event.type === 'compaction_start' && !writes) {
             watch.compacted = true
             void session.abort()
             return
@@ -235,7 +246,14 @@ const runAttempt = async (
 ): Promise<Attempt> => {
     const leaf = session.sessionManager.getLeafId()
     const messages = [...session.agent.state.messages]
-    const {watch, stop} = watchTurn(session, task, startedAt, restarts, onUpdate)
+    const {watch, stop} = watchTurn(
+        session,
+        task,
+        startedAt,
+        restarts,
+        onUpdate,
+        settings.writes === true
+    )
     const guards = watchGuards(session, settings, contextWindow)
 
     try {
@@ -298,6 +316,7 @@ const subagentSession = (options: SubagentOptions): SubagentSession => {
     let opening: Promise<AgentSession> | undefined
     let session: AgentSession | undefined
     let disposed = false
+    let written: Written | undefined
 
     const dispose = (): void => {
         if (disposed) return
@@ -314,6 +333,7 @@ const subagentSession = (options: SubagentOptions): SubagentSession => {
         }
 
         session = built
+        if (options.writes === true) written = trackWritten(built)
         return built
     }
 
@@ -333,6 +353,12 @@ const subagentSession = (options: SubagentOptions): SubagentSession => {
         onUpdate?.({type: 'started'})
         opening ??= open()
         const current = await opening
+        const withWritten = (details: SubagentDetails): SubagentDetails =>
+            written === undefined ? details : {...details, written: written.paths()}
+        const report: SubagentUpdate = event =>
+            onUpdate?.(
+                event.type === 'turn' ? {...event, details: withWritten(event.details)} : event
+            )
         const contextWindow = current.model?.contextWindow ?? 0
         current.setActiveToolsByName(toolNames(options).filter(name => !without.includes(name)))
 
@@ -355,7 +381,7 @@ const subagentSession = (options: SubagentOptions): SubagentSession => {
                     text,
                     startedAt,
                     restarts,
-                    onUpdate,
+                    report,
                     settings,
                     contextWindow
                 )
@@ -383,7 +409,7 @@ const subagentSession = (options: SubagentOptions): SubagentSession => {
                     if (sent !== undefined) {
                         note = sent
                         hint = undefined
-                        onUpdate?.({type: 'restarting', guard: sentBack})
+                        report?.({type: 'restarting', guard: sentBack})
                         continue
                     }
 
@@ -391,13 +417,15 @@ const subagentSession = (options: SubagentOptions): SubagentSession => {
                     return {
                         text: answer,
                         ran: ranTools(current),
-                        details: buildDetails(
-                            current.getSessionStats(),
-                            text,
-                            watch.last,
-                            answer,
-                            startedAt,
-                            restarts
+                        details: withWritten(
+                            buildDetails(
+                                current.getSessionStats(),
+                                text,
+                                watch.last,
+                                answer,
+                                startedAt,
+                                restarts
+                            )
                         )
                     }
                 }
@@ -405,9 +433,11 @@ const subagentSession = (options: SubagentOptions): SubagentSession => {
                 if (restarts >= settings.restarts) throw new Error(SubagentErrors.Killed + hit.id)
 
                 rewind()
-                onUpdate?.({type: 'restarting', guard: hit.id})
-                hint = hit.hint
+                report?.({type: 'restarting', guard: hit.id})
+                hint = [hit.hint, written?.note()].filter(part => part !== undefined).join('\n')
             }
+        } catch (error) {
+            throw written?.named(error) ?? error
         } finally {
             signal?.removeEventListener('abort', onAbort)
         }
@@ -430,7 +460,11 @@ const subagentSession = (options: SubagentOptions): SubagentSession => {
                     task,
                     signal,
                     onUpdate,
-                    {...guardSettings(nop), waits: new Set(options.waitingTools)},
+                    {
+                        ...guardSettings(nop),
+                        waits: new Set(options.waitingTools),
+                        writes: options.writes
+                    },
                     sendBack,
                     without
                 ),

@@ -1,5 +1,6 @@
 import {unmarked} from '../subagent/answer'
 import {reviewName} from '../subagent/review/review'
+import {workName} from '../subagent/work'
 
 const reviewLabel = 'REVIEW:'
 const scope = '<what changed>'
@@ -32,7 +33,7 @@ const handedReview = (review: string, start: string | undefined): string =>
     reviewText(
         review.replaceAll(
             scope,
-            start === undefined ? 'files, every file you changed' : `since ${start}`
+            start === undefined ? `files, every file you or ${workName} changed` : `since ${start}`
         )
     )
 

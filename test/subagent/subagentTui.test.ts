@@ -422,6 +422,24 @@ describe('subagent tui', () => {
         expect(out[1]).toBe('  working…')
     })
 
+    test('a worker tool-only turn shows how many files it wrote', () => {
+        const row = (written: string[]) =>
+            lines(
+                renderResult(
+                    {
+                        content: [{type: 'text', text: ''}],
+                        details: details({lastAssistantText: '', written})
+                    },
+                    {expanded: false, isPartial: true},
+                    theme,
+                    makeContext() as never
+                )
+            )[1]
+        expect(row(['a.ts'])).toBe('  working… wrote 1 file')
+        expect(row(['a.ts', 'b.ts'])).toBe('  working… wrote 2 files')
+        expect(row([])).toBe('  working…')
+    })
+
     test('a missing task still renders the header', () => {
         const out = lines(renderCall(undefined, theme, makeContext({args: undefined}) as never))
         expect(out[0]).toContain('subagent - …')

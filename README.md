@@ -1,11 +1,11 @@
 <div align="center">
 
-![pi-nop. Your daily driver. Minimal, read-only, guarded. Files, a web page and npm docs go into a guarded subagent. One answer goes back to pi.](https://raw.githubusercontent.com/mjasnikovs/pi-nop/master/assets/hero.svg)
+![pi-nop. Your daily driver. Minimal, lean context, guarded. Files, a web page and npm docs go into a guarded subagent. One answer goes back to pi.](https://raw.githubusercontent.com/mjasnikovs/pi-nop/master/assets/hero.svg)
 
 # pi-nop
 
-**Read-only subagents for [pi](https://pi.dev): repo search, web fetch, npm package docs, code
-review, web search, and a `/plan` panel.**
+**Guarded subagents for [pi](https://pi.dev): repo search, a worker that writes code, web fetch,
+npm package docs, code review, web search, and a `/plan` panel.**
 
 [![npm](https://img.shields.io/npm/v/@mjasnikovs/pi-nop?color=cb3837&logo=npm)](https://www.npmjs.com/package/@mjasnikovs/pi-nop)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](#license)
@@ -18,10 +18,13 @@ review, web search, and a `/plan` panel.**
 
 When pi reads a big file, a web page or a package's types, all of that text stays in its
 context. pi-nop hands the reading to a subagent with its own session. Only the answer comes back.
+`subagent-work` can take a bounded part of a build the same way: it writes, tests and fixes, and pi
+gets back what changed.
 
-No subagent can edit, write or run commands. Each tool can use its own model, so a small local
-model can do the reading. Guards stop a run that loops or stalls and start it again. Tested on
-Gemma 12B and Qwen 3.8.
+Only `subagent-work` can edit, write or run commands. The other subagents only read. Each tool can
+use its own model, so a small local model can do the reading. Guards stop a run that loops or
+stalls and start it again. The reading tools were tested on Gemma 12B and Qwen 3.8, and
+`subagent-work` on Qwen4 35B-A3B.
 
 ## Install
 
@@ -39,6 +42,7 @@ The main agent calls these on its own. Name a tool in your prompt to make it use
 | Tool | What it returns |
 |---|---|
 | `subagent` | Findings from reading many files, not the files. It uses read, grep, find and ls. |
+| `subagent-work` | A short report of what it built and checked, and the files it changed. It uses read, grep, find, ls, edit, write and bash, and follows `AGENTS.md`. |
 | `subagent-fetch` | What a query asks for from one web page, not the page. |
 | `subagent-docs` | An answer from an npm package's types and README, with the latest version. Reads the installed copy, or downloads one. |
 | `subagent-review` | The bugs in a code change, each one checked against the code. Nits, speculations and pre-existing bugs are listed apart. |
@@ -48,6 +52,19 @@ The main agent calls these on its own. Name a tool in your prompt to make it use
 A page or package has to fit in 75% of the subagent model's context window. A bigger one fails
 the call. On a small local model, pick a model with a larger window for `subagent-fetch` and
 `subagent-docs`.
+
+## Work
+
+The main agent may hand a bounded part of the work to `subagent-work`. Nothing forces it. The tool
+asks it to put the goal, the limits and the check that proves it works into the task. A plan handed
+by /plan adds one line: parts it spells out as independent, with separate files, can go to workers
+in one message.
+
+- Workers called in one message run side by side, up to `concurrency`.
+- It loads no other pi extension. An extension of yours that confirms shell commands does not see
+  its calls.
+- Esc stops it. The files it wrote stay, and the error lists them.
+- With `concurrency` 1 it holds the only slot while it works.
 
 ## Review
 
@@ -109,12 +126,13 @@ and 1 file written outside the plan. Run `/plan` again to see which steps are do
 
 | Key | Values | Default | Meaning |
 |---|---|---|---|
-| `subagent`, `subagent-fetch`, `subagent-docs` | `{model, thinkingLevel}` | pi's current one | Model per tool. `/plan` and `subagent-review` use the `subagent` one. |
+| `subagent`, `subagent-work`, `subagent-fetch`, `subagent-docs` | `{model, thinkingLevel}` | pi's current one | Model per tool. `/plan` and `subagent-review` use the `subagent` one. |
 | `web-search.engine` | `exa`, `brave`, `ddg` | `exa` | Search engine. |
 | `concurrency` | 1 to 4 | unlimited | Subagents running at once. A review starts up to four, then one per line it checks. |
 | `staleMinutes` | `off`, 5, 10, 20, 30 | 10 | Kill a run when the model sends nothing this long. |
-| `toolCallMinutes` | `off`, 5, 10, 15, 30 | 15 | Kill a run when one tool call takes this long. |
-| `restarts` | 0 to 3 | 2 | How many times a killed run goes again. Also how often `/plan`, `subagent-fetch`, `subagent-docs` and `subagent-review` send a bad answer back. |
+| `toolCallMinutes` | `off`, 5, 10, 15, 30 | 15 | Kill a run when one tool call takes this long. Also the timeout for shell commands of the main agent and `subagent-work`. |
+| `restarts` | 0 to 3 | 2 | How many times a killed run goes again. Also how often `/plan`, `subagent-fetch`, `subagent-docs` and `subagent-review` send a bad answer back, and how many notes the main agent gets per message. |
+| `mainGuards` | `on`, `off` | `on` | Guard the main agent too. |
 
 ```json
 {
@@ -146,6 +164,23 @@ A guard that trips kills the run and starts it again with a note. Past `restarts
 | leak | Tool call markup in the final answer. |
 | repeat | The same block of lines eight times in a row. One line alone does not count. |
 | circle | Two sentences said eight times each in one thinking block. |
+
+For `subagent-work` a new edit clears the loop and ground counts, so edit, test, edit, test is not a
+loop. A shell command gets `toolCallMinutes` as its timeout instead of a kill. A full context is
+compacted instead of failing the run. After a restart the worker is told which files are already on
+disk.
+
+The main agent has its own guards. They never throw the conversation away.
+
+| Guard | Trips on | Does |
+|---|---|---|
+| loop | The fourth try of a call that gave the same result three times. A new edit clears the count for reads and commands. | Blocks the call with a note. |
+| tool-call | A shell command with no timeout of its own. | Adds `toolCallMinutes` as the timeout. |
+| repeat, circle | The same as above, but only in the thinking. In the answer or a tool call: the same few characters (up to 64) over and over for 50 KB. | Stops the message, removes it and sends a note. |
+| silent | A turn that ends with no answer and no tool call. | Sends a note. |
+
+After `restarts` notes for one message of yours, the next loop ends the turn and pi-nop tells you
+why.
 
 ## Development
 

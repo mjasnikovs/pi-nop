@@ -126,6 +126,10 @@ describe('panelItems', () => {
             ['header:subagent-docs', '<SUBAGENT-DOCS>', ''],
             ['subagent-docs.model', 'model', 'inherit'],
             ['subagent-docs.thinkingLevel', 'thinking', 'inherit'],
+            ['gap:subagent-work', '', ''],
+            ['header:subagent-work', '<SUBAGENT-WORK>', ''],
+            ['subagent-work.model', 'model', 'inherit'],
+            ['subagent-work.thinkingLevel', 'thinking', 'inherit'],
             ['gap:web-search', '', ''],
             ['header:web-search', '<WEB-SEARCH>', ''],
             ['web-search.engine', 'engine', 'exa'],
@@ -136,29 +140,38 @@ describe('panelItems', () => {
             ['header:guards', '<GUARDS>', ''],
             ['staleMinutes', 'no model output for', '10'],
             ['toolCallMinutes', 'one tool call runs for', '15'],
-            ['restarts', 'restarts', '2']
+            ['restarts', 'restarts', '2'],
+            ['mainGuards', 'guard the main agent', 'on']
         ])
-        expect(items[19]?.values).toEqual(['off', '5', '10', '20', '30'])
-        expect(items[20]?.values).toEqual(['off', '5', '10', '15', '30'])
-        expect(items[21]?.values).toEqual(['0', '1', '2', '3'])
-        expect(items.slice(19).map(item => item.description)).toEqual([
+        expect(items[23]?.values).toEqual(['off', '5', '10', '20', '30'])
+        expect(items[24]?.values).toEqual(['off', '5', '10', '15', '30'])
+        expect(items[25]?.values).toEqual(['0', '1', '2', '3'])
+        expect(items[26]?.values).toEqual(['on', 'off'])
+        expect(items.slice(23).map(item => item.description)).toEqual([
             'Kill the run when the model sends nothing for this long. Includes the time a local '
                 + 'model spends reading a long prompt.',
-            'Kill the run when a single read, grep, find or ls does not return in this time.',
+            'Kill the run when a single read, grep, find or ls does not return in this time. For the '
+                + 'main agent and subagent-work: stop a shell command that has no timeout of its own.',
             'How many times a run goes again: after a kill, with a hint about what went wrong, or '
                 + 'after an answer is sent back: by /plan for a goal or steps, by subagent-fetch, '
                 + 'subagent-docs and subagent-review for evidence not in the source. 0 keeps the '
-                + 'guards, fails on the first kill and sends nothing back.'
+                + 'guards, fails on the first kill and sends nothing back. For the main agent: how '
+                + 'many notes it gets per message you send.',
+            'Stop the main agent when it makes the same call again and again, writes the same text '
+                + 'over and over, or ends with no answer. Shell commands get a timeout.'
         ])
         expect(
-            panelItems({staleMinutes: 'off', toolCallMinutes: 5, restarts: 0}, models)
-                .slice(19)
+            panelItems(
+                {staleMinutes: 'off', toolCallMinutes: 5, restarts: 0, mainGuards: 'off'},
+                models
+            )
+                .slice(23)
                 .map(item => item.currentValue)
-        ).toEqual(['off', '5', '0'])
-        expect(items[13]?.values).toEqual(['exa', 'brave', 'ddg'])
-        expect(items[16]?.values).toEqual(['unlimited', '1', '2', '3', '4'])
-        expect(panelItems({concurrency: 3}, models)[16]?.currentValue).toBe('3')
-        expect(panelItems({'web-search': {engine: 'ddg'}}, models)[13]?.currentValue).toBe('ddg')
+        ).toEqual(['off', '5', '0', 'off'])
+        expect(items[17]?.values).toEqual(['exa', 'brave', 'ddg'])
+        expect(items[20]?.values).toEqual(['unlimited', '1', '2', '3', '4'])
+        expect(panelItems({concurrency: 3}, models)[20]?.currentValue).toBe('3')
+        expect(panelItems({'web-search': {engine: 'ddg'}}, models)[17]?.currentValue).toBe('ddg')
         expect(panelItems({}, models)[0]?.label).toBe('SUBAGENT')
         expect(items[2]?.values).toEqual([
             'inherit',
@@ -330,11 +343,14 @@ describe('nop-config command', () => {
                 + 'subagent-fetch.thinkingLevel: inherit\n'
                 + 'subagent-docs.model: inherit\n'
                 + 'subagent-docs.thinkingLevel: inherit\n'
+                + 'subagent-work.model: inherit\n'
+                + 'subagent-work.thinkingLevel: inherit\n'
                 + 'web-search.engine: exa\n'
                 + 'concurrency: unlimited\n'
                 + 'staleMinutes: 10\n'
                 + 'toolCallMinutes: 15\n'
-                + 'restarts: 2',
+                + 'restarts: 2\n'
+                + 'mainGuards: on',
             'info'
         )
     })
@@ -353,11 +369,14 @@ describe('nop-config command', () => {
                 + 'subagent-fetch.thinkingLevel: inherit\n'
                 + 'subagent-docs.model: inherit\n'
                 + 'subagent-docs.thinkingLevel: inherit\n'
+                + 'subagent-work.model: inherit\n'
+                + 'subagent-work.thinkingLevel: inherit\n'
                 + 'web-search.engine: exa\n'
                 + 'concurrency: unlimited\n'
                 + 'staleMinutes: 10\n'
                 + 'toolCallMinutes: 15\n'
-                + 'restarts: 2'
+                + 'restarts: 2\n'
+                + 'mainGuards: on'
         )
     })
 
@@ -566,7 +585,7 @@ describe('nop-config command', () => {
         writeFileSync(configPath, '{"subagent":{"thinkingLevel":"low"}}')
 
         const {panel} = await openPanel()
-        for (let i = 0; i < 6; i += 1) panel.handleInput(down)
+        for (let i = 0; i < 8; i += 1) panel.handleInput(down)
         panel.handleInput(enter)
         expect(loadConfig()).toEqual({
             subagent: {thinkingLevel: 'low'},
@@ -580,7 +599,7 @@ describe('nop-config command', () => {
 
     test('the concurrency row cycles through the levels and back to unlimited', async () => {
         const {panel} = await openPanel()
-        for (let i = 0; i < 7; i += 1) panel.handleInput(down)
+        for (let i = 0; i < 9; i += 1) panel.handleInput(down)
         panel.handleInput(enter)
         expect(loadConfig()).toEqual({concurrency: 1})
 
@@ -593,7 +612,7 @@ describe('nop-config command', () => {
 
     test('the guard rows cycle through their levels', async () => {
         const {panel} = await openPanel()
-        for (let i = 0; i < 8; i += 1) panel.handleInput(down)
+        for (let i = 0; i < 10; i += 1) panel.handleInput(down)
         panel.handleInput(enter)
         expect(loadConfig()).toEqual({staleMinutes: 20})
 

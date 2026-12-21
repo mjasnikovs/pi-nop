@@ -7,6 +7,8 @@ type SubagentDetails = SessionStats
         lastAssistantText: string
         elapsedMs: number
         restarts: number
+        /** Paths a writing run's edit and write calls named. A failed call may have written too. */
+        written?: string[]
     }
 
 type SubagentProgress =

@@ -12,6 +12,7 @@ import {modelSpec} from '../config/config'
 import {startOf} from '../subagent/review/change'
 import {configuredOptions, subagentSession} from '../subagent/subagent'
 import type {SubagentSession, SubagentUpdate} from '../subagent/subagent'
+import {workName} from '../subagent/work'
 import {progressLabel} from '../subagent/progress'
 import {oneLine} from '../subagent/subagentTui'
 import {whileHidden} from '../tui/hidden'
@@ -32,7 +33,7 @@ import {
     stepsText
 } from './steps'
 import type {PlanFile, Steps} from './steps'
-import {diskTools, progress, stamps, statusText, writes} from './track'
+import {diskTools, progress, stamps, statusText, workerWrites, writes, writtenType} from './track'
 import type {Progress} from './track'
 
 const entryType = 'plan-mode'
@@ -150,6 +151,9 @@ export default function (pi: ExtensionAPI) {
     let tracked: Progress | undefined
     let failedText: string | undefined
     let trackRuns = 0
+    // pi saves a tool result after its end event, so the paths of workers, running or ended, come in apart.
+    let ended = new Set<string>()
+    const progressed = new Map<string, string[]>()
 
     // The only place panel state comes from, so a new field cannot miss a copy.
     const panelState = (): PanelState => ({
@@ -183,7 +187,12 @@ export default function (pi: ExtensionAPI) {
         const run = trackRuns
         const next =
             state.handed ?
-                await progress(ctx.cwd, state, writes(lastPlan(ctx).after), state.disk)
+                await progress(
+                    ctx.cwd,
+                    state,
+                    [...writes(lastPlan(ctx).after), ...ended],
+                    state.disk
+                )
             :   undefined
 
         if (run !== trackRuns) return
@@ -221,6 +230,7 @@ export default function (pi: ExtensionAPI) {
         // A reload while the stamps were read leaves a pi that throws.
         try {
             save(planned ? {...plan, handed: true, disk, start} : idle)
+            ended = new Set()
             // Without deliverAs pi refuses a message while the main agent is busy.
             if (goal !== undefined) pi.sendUserMessage(message, {deliverAs: 'followUp'})
         } catch {
@@ -601,13 +611,31 @@ export default function (pi: ExtensionAPI) {
     const restore = (_event: unknown, ctx: ExtensionContext): void => {
         state = lastPlan(ctx).state
         failedText = undefined
+        ended = new Set()
+        progressed.clear()
         void track(ctx)
     }
     pi.on('session_start', restore)
     pi.on('session_tree', restore)
     // Not turn_end: pi rebuilds the whole context for a turn_end handler, in every session.
-    pi.on('tool_execution_end', ({toolName}, ctx) => {
-        if (state.handed && diskTools.has(toolName)) void track(ctx)
+    pi.on('tool_execution_end', ({toolCallId, toolName, result}, ctx) => {
+        if (!state.handed || !diskTools.has(toolName)) return
+        const paths = workerWrites(toolName, (result as {details?: unknown}).details)
+        const lost = paths.length === 0 ? (progressed.get(toolCallId) ?? []) : []
+        progressed.delete(toolCallId)
+        // A failed call's saved result has empty details, so its paths are saved on their own.
+        if (lost.length > 0) pi.appendEntry(writtenType, {written: lost})
+        for (const path of paths) ended.add(path)
+        void track(ctx)
+    })
+    pi.on('tool_execution_update', ({toolCallId, toolName, partialResult}, ctx) => {
+        if (!state.handed || toolName !== workName) return
+        const paths = workerWrites(toolName, (partialResult as {details?: unknown}).details)
+        // A restarting update has no details and must not wipe the paths of the attempt before.
+        if (paths.length === 0) return
+        progressed.set(toolCallId, paths)
+        for (const path of paths) ended.add(path)
+        void track(ctx)
     })
     pi.on('session_shutdown', closeSubagent)
 }

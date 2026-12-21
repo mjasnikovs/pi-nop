@@ -13,13 +13,14 @@ beforeEach(() => {
 })
 
 describe('extension', () => {
-    test('registers the subagent, fetch, docs, review, search and ask tools', () => {
+    test('registers the subagent, work, fetch, docs, review, search and ask tools', () => {
         register(pi)
 
-        expect(registerTool).toHaveBeenCalledTimes(6)
+        expect(registerTool).toHaveBeenCalledTimes(7)
         const names = registerTool.mock.calls.map(([tool]) => (tool as ToolDefinition).name)
         expect(names).toEqual([
             'subagent',
+            'subagent-work',
             'subagent-fetch',
             'subagent-docs',
             'subagent-review',
@@ -40,5 +41,11 @@ describe('extension', () => {
 
         const events = on.mock.calls.map(([event]) => event)
         expect(events.filter(event => event === 'session_start')).toHaveLength(1)
+    })
+
+    test('the main agent is guarded', () => {
+        register(pi)
+
+        expect(on.mock.calls.map(([event]) => event)).toContain('agent_settled')
     })
 })

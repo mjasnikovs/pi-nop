@@ -139,11 +139,14 @@ describe('config', () => {
             'subagent-fetch.thinkingLevel',
             'subagent-docs.model',
             'subagent-docs.thinkingLevel',
+            'subagent-work.model',
+            'subagent-work.thinkingLevel',
             'web-search.engine',
             'concurrency',
             'staleMinutes',
             'toolCallMinutes',
-            'restarts'
+            'restarts',
+            'mainGuards'
         ])
         expect(modelOf('subagent').fallback).toBe('inherit')
         expect(thinkingOf('subagent').levels).toEqual([

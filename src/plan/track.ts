@@ -4,12 +4,14 @@ import {relative, sep} from 'node:path'
 import {createReadTool} from '@earendil-works/pi-coding-agent'
 import type {SessionEntry} from '@earendil-works/pi-coding-agent'
 
+import {workName} from '../subagent/work'
 import type {Steps} from './steps'
 
 const writeTools = new Set(['edit', 'write'])
 // A command can change a plan file with no edit or write call: `bun add` writes package.json.
-const diskTools = new Set([...writeTools, 'bash'])
+const diskTools = new Set([...writeTools, 'bash', workName])
 const resolveLabel = 'plan-track'
+const writtenType = 'plan-written'
 
 type StepMark = 'done' | 'open' | 'untracked'
 type Progress = {
@@ -21,11 +23,22 @@ type Progress = {
     total: number
 }
 
+const workerWrites = (toolName: string, details: unknown): string[] => {
+    if (toolName !== workName) return []
+    const written: unknown = (details as {written?: unknown} | undefined)?.written
+    return Array.isArray(written) ? written.filter(path => typeof path === 'string') : []
+}
+
 // A failed call counts: a write aborted after it reached the disk still reports an error.
 const writes = (entries: SessionEntry[]): string[] => [
     ...new Set(
         entries.flatMap(entry => {
-            if (entry.type !== 'message' || entry.message.role !== 'assistant') return []
+            if (entry.type === 'custom' && entry.customType === writtenType)
+                return workerWrites(workName, entry.data)
+            if (entry.type !== 'message') return []
+            if (entry.message.role === 'toolResult')
+                return workerWrites(entry.message.toolName, entry.message.details)
+            if (entry.message.role !== 'assistant') return []
             return entry.message.content.flatMap(block => {
                 if (block.type !== 'toolCall' || !writeTools.has(block.name)) return []
 
@@ -127,5 +140,5 @@ const statusText = ({written, total, outside}: Progress): string => {
     return outside.length === 0 ? files : `${files} · outside ${String(outside.length)}`
 }
 
-export {diskTools, names, progress, stamps, statusText, writes}
+export {diskTools, names, progress, stamps, statusText, workerWrites, writes, writtenType}
 export type {Progress, StepMark}

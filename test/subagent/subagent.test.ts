@@ -899,6 +899,127 @@ describe('guards', () => {
     })
 })
 
+describe('a writing run', () => {
+    const writer: SubagentOptions = {...sessionOptions, writes: true}
+    const writeCall = {
+        type: 'tool_execution_start',
+        toolCallId: 'w',
+        toolName: 'write',
+        args: {path: 'a.txt', content: 'x'}
+    }
+    const loopCall = {
+        type: 'tool_execution_start',
+        toolCallId: 'c',
+        toolName: 'ls',
+        args: {path: '.'}
+    }
+
+    // The model writes a file, then loops until the guard stops it. The next prompt answers.
+    const writeThenLoop = () => {
+        session.onPrompt = () => {
+            session.emit(writeCall)
+            for (let i = 0; i < 5; i += 1) session.emit(loopCall)
+            session.messages = [assistant({stopReason: 'aborted'})]
+
+            session.onPrompt = () => {
+                session.messages = [assistant()]
+                return Promise.resolve()
+            }
+            return Promise.resolve()
+        }
+    }
+    test('reads AGENTS.md, loads its shell timeout and may compact', async () => {
+        await runSubagent('task', undefined, noProgress, writer)
+
+        expect(loaderOptions).toHaveBeenCalledWith(
+            expect.objectContaining({
+                noContextFiles: false,
+                extensionFactories: [expect.any(Function)]
+            })
+        )
+        expect(applyOverrides).toHaveBeenLastCalledWith({compaction: {enabled: true}})
+    })
+
+    test('goes on through a compaction', async () => {
+        session.onPrompt = () => {
+            session.emit({type: 'compaction_start'})
+            return Promise.resolve()
+        }
+
+        expect((await runSubagent('task', undefined, noProgress, writer)).text).toBe('hello')
+        expect(session.abort).not.toHaveBeenCalled()
+    })
+
+    test('the details list the files it wrote, and a reader has no such list', async () => {
+        session.onPrompt = () => {
+            session.emit(writeCall)
+            return Promise.resolve()
+        }
+
+        const updates: SubagentProgress[] = []
+        const result = await runSubagent('task', undefined, update => updates.push(update), writer)
+        expect(result.details.written).toEqual(['a.txt'])
+        expect(updates.at(-1)).toMatchObject({type: 'turn', details: {written: ['a.txt']}})
+        const read = await runSubagent('task', undefined, noProgress, sessionOptions)
+        expect(read.details).not.toHaveProperty('written')
+    })
+
+    test('a failed write is listed too, since Esc can fail it after it reached the disk', async () => {
+        session.onPrompt = () => {
+            session.emit(writeCall)
+            session.emit({
+                type: 'tool_execution_end',
+                toolCallId: 'w',
+                toolName: 'write',
+                isError: true
+            })
+            return Promise.resolve()
+        }
+
+        expect((await runSubagent('task', undefined, noProgress, writer)).details.written).toEqual([
+            'a.txt'
+        ])
+    })
+
+    test('a restart is told which files are still on disk', async () => {
+        writeThenLoop()
+        await runSubagent('task', undefined, noProgress, writer)
+
+        const [second] = session.prompt.mock.calls[1] as [string]
+        expect(second).toContain('still on disk: a.txt.')
+    })
+
+    test('a reader restart gets no such note', async () => {
+        writeThenLoop()
+        await runSubagent('task', undefined, noProgress, sessionOptions)
+
+        const [second] = session.prompt.mock.calls[1] as [string]
+        expect(second).not.toContain('still on disk')
+    })
+
+    test('a failure names the files it wrote', async () => {
+        saveConfig({restarts: 0})
+        writeThenLoop()
+
+        await expect(runSubagent('task', undefined, noProgress, writer)).rejects.toThrow(
+            'Subagent killed by the guard: loop. It stopped partway. Files it wrote: a.txt.'
+        )
+    })
+
+    test('an abort names the files it wrote', async () => {
+        const controller = new AbortController()
+        session.onPrompt = () => {
+            session.emit(writeCall)
+            controller.abort()
+            return Promise.resolve()
+        }
+
+        await expect(runSubagent('task', controller.signal, noProgress, writer)).rejects.toThrow(
+            'Subagent aborted. It stopped partway. Files it wrote: a.txt.'
+        )
+    })
+})
+
 describe('send back', () => {
     const note = '[NOTE]'
     const wantsGoal = mock((answer: string, _ran: string[]) =>
@@ -1175,6 +1296,45 @@ describe('extension', () => {
             modelRegistry: {getAvailable},
             ui: {notify}
         }) as unknown as Parameters<SubagentTool['execute']>[4]
+    describe('subagent-work', () => {
+        // Measured as written (PLANNING_MODE.md, section 24).
+        const measuredWork =
+            'Dispatch an isolated worker subagent that can write code: it reads, edits and creates files, runs commands, and returns a short report of what changed. The worker is the same model as you with a fresh, empty context. It sees nothing of this conversation: put in the task the goal, the decisions and limits that apply, the files it may write, and the command that proves it works.\n\nDelegate only concrete, bounded tasks that can run independently. Keep immediate critical-path work local when your next action depends on it. Do not duplicate work between you and the worker. Run workers concurrently only when their tasks are independent, with disjoint write scopes; launch them in a single message.'
+
+        const registeredWork = async () => {
+            const {default: work} = await import('../../src/subagent/work')
+            registerTool.mockClear()
+            work(pi)
+            const [tool] = registerTool.mock.calls[0] as [SubagentTool]
+            return tool
+        }
+        test('runs beside other calls in its batch and adds no rule to the system prompt', async () => {
+            const tool = await registeredWork()
+            expect(tool.name).toBe('subagent-work')
+            expect(tool.executionMode).toBeUndefined()
+            expect(tool.promptGuidelines).toBeUndefined()
+            expect(tool.description).toBe(measuredWork)
+        })
+
+        test('writes with its own model row, edit, write and bash, and AGENTS.md', async () => {
+            saveConfig({subagent: {thinkingLevel: 'low'}, 'subagent-work': {thinkingLevel: 'high'}})
+
+            await (
+                await registeredWork()
+            ).execute('id', {task: 'task'}, undefined, undefined, ctx('/fake/cwd'))
+
+            expect(createAgentSession).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    thinkingLevel: 'high',
+                    tools: ['read', 'grep', 'find', 'ls', 'edit', 'write', 'bash']
+                })
+            )
+            expect(loaderOptions).toHaveBeenCalledWith(
+                expect.objectContaining({noContextFiles: false})
+            )
+        })
+    })
+
     test('outside the tui a broken config says to fix the file by hand', async () => {
         writeFileSync(configPath, 'nope')
 

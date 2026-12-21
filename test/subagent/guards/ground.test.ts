@@ -239,4 +239,23 @@ describe('createGround', () => {
         expect(onTrip).not.toHaveBeenCalled()
         guard.dispose()
     })
+
+    test('after a new edit, reading the files again is not a repeat', () => {
+        const {onTrip, call} = ground()
+        const files = Array.from({length: 8}, (_, index) => ({path: `f${String(index)}.ts`}))
+        for (const args of files) call('read', args)
+        call('edit', {path: 'f0.ts', edits: [{oldText: 'a', newText: 'b'}]})
+        for (const args of files) call('read', args)
+
+        expect(onTrip).not.toHaveBeenCalled()
+    })
+
+    test('with no edit between, reading the files again is dead', () => {
+        const {onTrip, call} = ground()
+        const files = Array.from({length: 8}, (_, index) => ({path: `f${String(index)}.ts`}))
+        for (const args of files) call('read', args)
+        for (const args of files) call('read', args)
+
+        expect(onTrip).toHaveBeenCalledTimes(1)
+    })
 })

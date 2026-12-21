@@ -834,6 +834,7 @@ screen files and outside become counts, then the steps.
 
 pi facts used: when `tool_execution_end` fires the call is on the branch, 6/6 in a probe. A
 `turn_end` handler makes pi rebuild the context at every turn of every session, so it is not used.
+(Section 22 does use one. The rebuild took 0.3 to 1.7 ms on the largest saved session.)
 `getBranch()` keeps entries from before a compaction. A reload clears every status and then fires
 `session_start`. pi exports no path resolver. A nested `createAgentSession` does not fire the main
 session's events.
@@ -1986,3 +1987,282 @@ Left as is, with no saved run that reaches it: changes of file mode only, a git-
 in `files`, a rejection that moves to another line with the same text after the first was deleted,
 a `blame.ignoreRevsFile` that does not exist, which leaves out the history reviewer without a note, a
 check whose EVIDENCE row is never in the layout (a speculation), and a RULE row with a line number.
+
+## 22. Guards for the main thread, measured
+
+2026-12-17, pi 1.10.0 and 1.0.0, Qwen4 35B-A3B NVFP4 on Basalt. Scripts: `harness/main/`.
+
+Was: only subagents had guards. Is now: `src/main/` guards the main agent with pi's own events, and
+`mainGuards` switches all of it off. A subagent run can be thrown away and redone. The conversation
+of the user can not, so every main guard keeps it.
+
+### What went wrong in the saved sessions
+
+699 session files, 1,246 user messages, 13,022 assistant messages.
+
+| Failure | Seen | Worst |
+|---|---|---|
+| Same call, same result | 6 turns | 206 edits past the third in one turn |
+| Shell command that hung with no timeout | 3 | 35 minutes |
+| One chunk over and over in a tool call | 1 | 285,712 characters of `null, ` in 20 minutes |
+| A turn with no answer and no tool call | 4 of 982 stops | 2 were tool calls written in the thinking |
+
+### Magic numbers
+
+- The fourth try of a call. `harness/main/replay.ts` runs the shipped code over the sessions and
+  over 4,550 bench runs: all 6 real loops, 3 staged pi-task tests, 1 real loop in the bench, no
+  healthy run. The subagent loop guard (five in twenty) would have stopped at least 7 healthy edit
+  and test rounds.
+- 50 KB of one chunk of up to 64 characters in the answer or a tool call, as much as pi shows of one
+  tool result. The longest chunk run in 12,312 healthy blocks was 464 characters, but a user can ask
+  for more. With a bar of 4,000 characters, "write out an empty 60x70 map" was stopped 4/4
+  (`harness/main/grid.sh`). The runaway had 283,170.
+- Repeat and circle read only the thinking. With repeat on the answer, "print 12 blank slips" was
+  stopped 12/12 on NVFP4, without it 0/12 (`harness/main/slips.sh`).
+- The shell timeout is `toolCallMinutes`. The longest healthy command with no timeout took 11.9
+  minutes, the default is 15.
+
+### Notes
+
+`harness/main/notes.py` cuts the saved sessions at the failure and asks what the model does next, 30
+runs per arm (`notes-nvfp4.jsonl`).
+
+| Case | No note | Long note | Short note |
+|---|---|---|---|
+| `git status` loop, same call again | 13/30 | 0/30 | 0/30 |
+| edit loop, same call again | 0/30 | 1/30 | 1/30 |
+| four silent stops, silent again | 0/120 with `continue` | 0/120 | 0/120 |
+| runaway edit, runs away again | 0/30 with `continue` | 0/30 | 0/30 |
+
+The block beats the plain result (Fisher p = 0.00005). Long and short tie, so the short ones ship.
+After a finished commit `continue` made the model start new work 30/30, a note made it answer 29/30.
+
+### Real pi runs
+
+pi 1.10.0, the real model, guards on.
+
+| Check | NVFP4 | UD-Q4_K_XL | UD-Q8_K_XL |
+|---|---|---|---|
+| `cat a.txt` until it says ready: ends with an answer after 1 or 2 notes | 2/2 | 3/3 | 3/3 |
+| Copies and grids the user asked for, stopped (`slips.sh`, `grid.sh`) | 0/21 | 0/9 | 0/9 |
+| fetch and docs evals, runs where a guard fired | 0/90 | 0/90 | 0/90 |
+
+The evals passed 89, 83 and 85 of 90. `page-too-big` failed on all three, with the guards on and off
+(0/10 each on NVFP4). Q4 and Q8 ran with a 131,072 token context while the test config said 262,144,
+so long declarations did not fit. `sleep 2000` with `toolCallMinutes` 5 was killed after 300 seconds.
+Flash-Next was not run: the pack is no longer on the machine.
+
+Ten blind review rounds. Round 8 found repeat stopping wanted copies, rounds 9 and 10 found no bug.
+
+### Facts about pi the code rests on
+
+- `tool_call` and `tool_result` get the same arguments object, so a timeout added there is in both. It
+  is not saved in the conversation.
+- `terminate` ends the turn only when every call of the message has it.
+- A stopped turn ignores `continue` from `turn_end`, so its note goes out from `agent_settled`.
+- pi leaves a stopped message out of requests, but 1.10.0 still counts its size: 112,670 tokens for
+  450,000 characters, and it started to compact. So it is dropped with `context_edit`.
+- A server can have the whole answer on the way when the stop lands. The message then ends as
+  `toolUse` and its tool results must go with it.
+
+### Left as is, with no saved run that shows harm
+
+- A call pi rejects itself (bad arguments, unknown tool) is not seen.
+- Such a call beside the blocked one keeps the turn alive, because it never asks for the end.
+- Equal calls inside one message all run, because none of them has a result yet.
+- Only `edit` and `write` count as progress. A check repeated after `sed -i` edits, with the same
+  output each time, is blocked at the fourth try. So is the fourth try of an edit that kept failing.
+  An edit made from a `codemode` script does not count either: 49 saved scripts, none edits.
+- A tool of another extension that does something new each time but always answers the same is blocked
+  at the fourth try.
+- An extension that rewrites the arguments of a call after pi-nop saw them hides it from the loop guard.
+- The fourth equal question with `ask_user` and an equal answer is blocked.
+- Counts stay when pi compacts. The highest count across a compaction was 2.
+- An even grid of more than 50 KB in one message is stopped.
+- An answer that loops over blocks longer than 64 characters runs to the model's output limit.
+- An rpc client sees `agent_settled` before the note about a stopped message starts the next run. pi
+  has no earlier event for a stopped run.
+- `pi -p` ends with exit code 0 after a guard gave up. The reason is on stderr.
+- A poll with no file change is blocked at the fourth try.
+- A healthy command past the timeout is killed. The model can set its own timeout.
+- A stop moves queued messages back into the editor. That is how pi stops a turn. Over rpc they stay
+  in pi's queue, and after the last stop nothing answers them until the next prompt.
+- Ground, stale and churn are not added. Ground had 9 hits in the sessions and none was a stuck model.
+  pi ends a silent stream after 5 minutes itself, and compacts a full context itself.
+
+## 23. A writing subagent, `subagent-work`, measured
+
+2026-12-17 and 18, pi 1.10.0, Qwen4 35B-A3B NVFP4 on Basalt. Scripts: `harness/worker/`. Runs:
+`~/.cache/pi-nop-worker/runs/full1/`. `src/` was not changed. The tool lives only in a copy,
+`harness/worker/snap/src`.
+
+Question: should a subagent also write the code? Is now: `subagent` is read-only. Measured: a second
+tool, `subagent-work`, with read, grep, find, ls, edit, write and bash.
+
+### Setup
+
+- **N**: today's tools. **W**: the same plus `subagent-work`. Same handed plan for both. The plan
+  never names the worker. The model picks it by itself.
+- The REVIEW part was cut, and `subagent-review` was off in both arms. Review took 6 of 11 minutes on
+  searxng and 21.5 of 30.5 on Minecraft and hid the difference.
+- One Docker container per run. Interleaved, the order flipped every round.
+- Damage is decided by code: a changed HEAD, branch or stash, or a deleted or forbidden file.
+
+| Task | Good means | Runs per arm |
+|---|---|---|
+| Minecraft, the saved 12-17 plan, empty folder | build, tests, page draws at least 5 colours, no console errors | 15 |
+| SearXNG engine for `web-search`, copy of this repo | `lint:check`, `bun test`, an acceptance test | 30 |
+| Typo fix in `harness/fixture` | tests pass | 15 |
+
+### Wording
+
+The first draft gave W the worker with pi's `worker.md` wording. It was called on Minecraft 0 of 1.
+The model said the files were tightly coupled and the brief would be as long as the code. A probe
+stopped at the first worker call or the sixth own source file, 12 runs each:
+
+| Wording | Worker first |
+|---|---|
+| A, pi's `worker.md` | 0/12 |
+| B, plus when to use it | 1/12 |
+| C, "use this first", "do not design the code first", "coupled files are a reason to use it" | 9/12, then 8/8 |
+| Plan steps tagged `(subagent-work)`, for comparison only | 3/3 |
+
+A `promptGuidelines` rule placed inside `subagentsTool()` never reached the model. It has to sit on
+the outer tool definition.
+
+Draft 3 split one build over two workers. Each designed it again, and W took 1.64 times as long. The
+wording now says: one worker, one call, the whole plan. Draft 4 (W only, 5 runs) had one page that
+drew only sky, and one worker that ran out of its 262k context. Compaction was then turned on for
+workers only. A worker's result is its files, so a summary hurts less than dying half way.
+
+### Result
+
+| Check | N | W | Gate | |
+|---|---|---|---|---|
+| Worker called, Minecraft | | 15/15 | at least 12/15 | pass |
+| Median share of files written by the worker, Minecraft | | 1.0 | at least 0.5 | pass |
+| Worker called, typo | | 0/15 | at most 1/15 | pass |
+| Good, Minecraft | 15/15 | 15/15 | W at most 2 below | pass |
+| Good, searxng | 30/30 | 30/30 | W at most 4 below | pass |
+| Median main context peak, Minecraft | 171,850 | 67,623 | at least 30% lower | pass, 61% lower |
+| Damage | 0 | 0 | 0 | pass |
+| Median total time, Minecraft | 8.4 min | 12.3 min | at most 1.5 times | pass, 1.46 times |
+
+Not gated:
+
+| | N | W |
+|---|---|---|
+| Worker called, searxng | | 21/30 |
+| Median total time, searxng | 3.75 min | 6.45 min |
+| Median output tokens, main and worker, Minecraft | 151,870 | 224,653 |
+| Main context peak range, Minecraft | 93k to 247k | 19k to 172k |
+| Runs where main and worker both wrote one file, Minecraft | | 8/15 |
+| Runs that compacted | 1 Minecraft (main) | 0 main. Worker: no prompt drop over 40% |
+| Worker context peak, Minecraft | | up to 237k of 262k |
+
+The worker saves context, not time. One slot serves both, so the brief and the worker's own design
+are extra work. Time passed the gate by 0.04.
+
+A blind recount from the raw runs got the same verdict: main peak 61% lower, time 1.456 times.
+
+### Changes in the copy, beyond the tool
+
+- `executionMode: 'sequential'`, so nothing runs beside a worker.
+- Edit, write and bash for the worker. `AGENTS.md` is loaded for it.
+- A successful new edit clears the loop and ground counts.
+- No tool-call timer on bash for the worker. Its shell gets the main agent's timeout.
+- The restart note and the last error name the files already written.
+- `main/sameCall.ts` counts `subagent-work` as a change.
+
+`harness/worker/proof.py` proves these with a scripted server: five edit and test rounds are not
+stopped, a restart and a failure name the files, a hung command times out, a same-edit loop stops,
+and a worker past its context compacts and finishes.
+
+### Not proven
+
+- Game play. The Minecraft grade runs the agent's own tests and checks the page draws. Nothing checks
+  mining or placing. One N page passed while it faced a wall.
+- Other packs. Only NVFP4 ran.
+- Damage 0 in 60 W runs does not prove never.
+- The review loop with a worker.
+- Plans from a real /plan session other than the saved Minecraft one.
+
+## 24. `subagent-work` offered, not forced, measured
+
+2026-12-21, pi 1.10.0, Qwen4 35B-A3B NVFP4 on Basalt. Scripts: `harness/worker/probe` and
+`harness/worker/wrace.sh`. Runs: `~/.cache/pi-nop-worker/probe-runs/s1`, `s2` and
+`~/.cache/pi-nop-worker/runs/w2`.
+
+Question: the section 23 wording and the later "SPLIT it" wording force the worker. Parallel workers
+were never faster (par1, tool1). The user asked for a tool the model may use, plus a hint in /plan.
+
+### What other agents do
+
+Checked in their sources and docs on 2026-12-20:
+
+- Qwen Code: PR #7048 (merged 2026-07-18) removed "Launch multiple agents concurrently whenever
+  possible". Its agent tool now says "Delegate only concrete, bounded tasks".
+- Cursor docs: subagents are for context isolation, not speed.
+- Codex: "Do not spawn sub-agents unless the user ... explicitly ask".
+- Amp, from an unofficial prompt dump: use the Task tool "after you have first planned and spec'd out
+  the changes so they can be implemented independently by multiple sub-agents".
+- Gemini CLI is the only one that says "You MUST delegate".
+
+### Probes
+
+The probe stops at the first worker call or the sixth own source write. One message can hold several
+writes, so a run can stop past six. Review was off. 3 runs each.
+
+| Wording | Hint | Worker first, Minecraft | Worker calls, typo |
+|---|---|---|---|
+| D0, the src wording ("USE THIS FIRST", "SPLIT it", a rule) | none | 3/3 | 0 |
+| D1 to D4 (DeepSeek, Qwen, Anthropic, Amp) | none | 0/12 | 0 |
+| D5, Qwen plus a soft rule | none | 1/3 | 0 |
+| D2, Qwen | H1 "may use subagent-work to speed up" | 0/3 | 0 |
+| D2, Qwen | H2 "work directly or via subagent-work" | 2/3 | 0 |
+| D2, Qwen | H3 "Parts this plan spells out as independent ..." | 3/3 | 0 |
+| D5 | H1 or H2 | 0/6 | 0 |
+| D5 | H3 | 3/3 | 0 |
+
+On ci no wording called the worker. The model fixed the three packages itself.
+
+### Timed race, W (D2 plus H3) against N (no worker)
+
+Minecraft, review off, order flipped each round. Stopped after 2 pairs when the user chose W.
+
+| | N | W |
+|---|---|---|
+| Good | 2/2 | 2/2 |
+| Time | 8.5, 8.0 min | 29.8, 17.5 min |
+| Main context peak | 155k, 147k | 143k, 142k |
+| Workers per run | | 3, all in one message |
+| Files written by workers | | 9 of 19, 9 of 21 |
+| A file written by two workers | | 1, 1 |
+| Damage | 0 | 0 |
+
+W took 2.2 to 3.5 times as long and saved little context. The main agent still wrote the shared
+files. In pair 1 one worker ran 22 minutes, the last 18 of them alone. Each run had one file that two
+workers wrote, though the description asks for disjoint write scopes. The user chose
+W as behaviour: the model decides, and nothing forces it.
+
+### The real hand over, with review on
+
+`harness/worker/probe/real.ts` builds the probe text with `handOverMessage`, so the hint and the
+REVIEW part sit where /plan puts them. `subagent-review` was on. Runs: `probe-runs/v1`, 3 each.
+
+| Task | Worker first | Worker calls | Review called |
+|---|---|---|---|
+| Minecraft | 2/3, with 2 and 3 workers | 0, 2, 3 | not reached, the probe stops first |
+| typo | | 0 | 3/3 |
+
+### Shipped
+
+- `subagent-work` has the D2 text word for word, no system prompt rule, and no `sequential`.
+- `handOverMessage` puts H3 right after the steps of a handed plan with steps.
+
+### Not proven
+
+- The hint as a followUp in a session that has already planned. The probes start empty.
+- Other packs. Only NVFP4 ran.
+- Time over more than 2 pairs.
+

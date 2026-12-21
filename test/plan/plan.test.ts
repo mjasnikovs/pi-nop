@@ -12,6 +12,7 @@ import type {SendBack, SubagentTask, SubagentUpdate} from '../../src/subagent/su
 import {acceptRules, AskErrors, handOverMessage} from '../../src/plan/ask'
 import {goalPrompt, sendBackGoal} from '../../src/plan/goal'
 import {handedReview, reviewRules, reviewText} from '../../src/plan/review'
+import {workHint} from '../../src/subagent/work'
 import {layoutNote, stepsRules} from '../../src/plan/steps'
 import type {PlanState} from '../../src/plan/plan'
 import type {Steps} from '../../src/plan/steps'
@@ -1374,6 +1375,7 @@ describe('/plan', () => {
                 [
                     'Fix the typo.',
                     stepsReply,
+                    workHint,
                     'Change asked by the user: no README\nChange asked by the user: keep the test short',
                     handedReview(reviewRules, undefined)
                 ].join('\n\n')
@@ -1436,7 +1438,9 @@ describe('/plan', () => {
             await untilSent()
 
             expect(sendUserMessage.mock.calls[0]?.[0]).toBe(
-                ['Fix the typo.', stepsReply, handedReview(reviewRules, undefined)].join('\n\n')
+                ['Fix the typo.', stepsReply, workHint, handedReview(reviewRules, undefined)].join(
+                    '\n\n'
+                )
             )
         })
 
@@ -1761,7 +1765,9 @@ describe('/plan', () => {
 
             expect(closed).toBe(true)
             expect(sendUserMessage).toHaveBeenCalledWith(
-                ['Fix the typo.', stepsReply, handedReview(reviewRules, undefined)].join('\n\n'),
+                ['Fix the typo.', stepsReply, workHint, handedReview(reviewRules, undefined)].join(
+                    '\n\n'
+                ),
                 {deliverAs: 'followUp'}
             )
             expect(lastEntry()).toEqual({
@@ -1840,6 +1846,7 @@ describe('/plan', () => {
                 [
                     'Fix the typo.',
                     'STEPS:\n1. Fix greet.\nFILES:\n- src/greet.js (existing)',
+                    workHint,
                     handedReview(reviewRules, undefined)
                 ].join('\n\n'),
                 {deliverAs: 'followUp'}
@@ -1899,7 +1906,7 @@ describe('/plan', () => {
         test('with no git it names the changed files', async () => {
             await open(ready)
 
-            expect(await sent()).toContain('files, every file you changed')
+            expect(await sent()).toContain('files, every file you or subagent-work changed')
         })
 
         test('the panel shows it, and the planner never sees it', async () => {
@@ -1926,7 +1933,7 @@ describe('/plan', () => {
 
             expect(lastEntry()).toMatchObject({review: ''})
             expect(screen()).not.toContain('REVIEW')
-            expect(await sent()).toBe(`Fix the typo.\n\n${stepsReply}`)
+            expect(await sent()).toBe(`Fix the typo.\n\n${stepsReply}\n\n${workHint}`)
         })
 
         test('deleted, it stays deleted through a later edit, a typed change and a new goal', async () => {
@@ -1961,7 +1968,9 @@ describe('/plan', () => {
             await open(ready)
             await edits(text => `${deleted(text)}\nREVIEW:\nReview <what changed> once.`)
 
-            expect(await sent()).toEndWith('REVIEW:\nReview files, every file you changed once.')
+            expect(await sent()).toEndWith(
+                'REVIEW:\nReview files, every file you or subagent-work changed once.'
+            )
         })
 
         test('a goal with no steps has no plan to review', async () => {
@@ -1987,9 +1996,9 @@ describe('/plan', () => {
         }
         const status = () => setStatus.mock.calls.at(-1)?.[1]
 
-        const written = async (toolName = 'edit') => {
+        const written = async (toolName = 'edit', result: object = {}) => {
             const before = setStatus.mock.calls.length
-            handlers.get('tool_execution_end')?.({toolName}, ctx)
+            handlers.get('tool_execution_end')?.({toolName, result}, ctx)
             await until(() => setStatus.mock.calls.length > before)
         }
 
@@ -2029,6 +2038,89 @@ describe('/plan', () => {
             await written('bash')
 
             expect(status()).toBe('plan: files 1/1')
+        })
+
+        test('the end of a subagent-work call counts the files it wrote', async () => {
+            await tracked()
+            // pi saves the result entry only after this event, so none is pushed.
+            await written('subagent-work', {details: {written: ['src/greet.js', 'NOTES.md']}})
+
+            expect(status()).toBe('plan: files 1/1 · outside 1')
+        })
+
+        const failedWorker = async () => {
+            const before = setStatus.mock.calls.length
+            const partialResult = {details: {written: ['src/greet.js', 'NOTES.md']}}
+            handlers.get('tool_execution_update')?.(
+                {toolCallId: 'w1', toolName: 'subagent-work', partialResult},
+                ctx
+            )
+            await until(() => setStatus.mock.calls.length > before)
+            // A restart sends an update with no details before the next attempt writes.
+            handlers.get('tool_execution_update')?.(
+                {toolCallId: 'w1', toolName: 'subagent-work', partialResult: {details: undefined}},
+                ctx
+            )
+            const after = setStatus.mock.calls.length
+            handlers.get('tool_execution_end')?.(
+                {toolCallId: 'w1', toolName: 'subagent-work', result: {details: {}}},
+                ctx
+            )
+            await until(() => setStatus.mock.calls.length > after)
+        }
+        test('a subagent-work call that fails still counts the files its progress named', async () => {
+            await tracked()
+            await failedWorker()
+
+            expect(status()).toBe('plan: files 1/1 · outside 1')
+        })
+
+        test('a failed subagent-work call saves its files, so they count after a reload', async () => {
+            await tracked()
+            await failedWorker()
+            const [customType, data] = appendEntry.mock.calls.at(-1) ?? []
+            entries.push({type: 'custom', customType, data})
+            setStatus.mockClear()
+            handlers.get('session_start')?.({}, ctx)
+            await until(() => setStatus.mock.calls.length > 0)
+
+            expect(customType).toBe('plan-written')
+            expect(status()).toBe('plan: files 1/1 · outside 1')
+        })
+
+        test('a subagent-work call that succeeds saves no extra entry', async () => {
+            await tracked()
+            appendEntry.mockClear()
+            const details = {written: ['src/greet.js']}
+            handlers.get('tool_execution_update')?.(
+                {toolCallId: 'w1', toolName: 'subagent-work', partialResult: {details}},
+                ctx
+            )
+            handlers.get('tool_execution_end')?.(
+                {toolCallId: 'w1', toolName: 'subagent-work', result: {details}},
+                ctx
+            )
+            await until(() => status() === 'plan: files 1/1')
+
+            expect(appendEntry).not.toHaveBeenCalled()
+        })
+
+        test('two subagent-work calls of one batch both count before either result is saved', async () => {
+            await tracked()
+            await written('subagent-work', {details: {written: ['NOTES.md']}})
+            await written('subagent-work', {details: {written: ['src/greet.js']}})
+
+            expect(status()).toBe('plan: files 1/1 · outside 1')
+        })
+
+        test('a session start forgets the ended calls of the session before', async () => {
+            await tracked()
+            await written('subagent-work', {details: {written: ['NOTES.md']}})
+            const before = setStatus.mock.calls.length
+            handlers.get('session_start')?.({}, ctx)
+            await until(() => setStatus.mock.calls.length > before)
+
+            expect(status()).toBe('plan: files 0/1')
         })
 
         test('the panel marks steps and files, lists outside files and takes no text', async () => {
